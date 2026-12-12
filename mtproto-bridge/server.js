@@ -81,6 +81,42 @@ app.get("/v1/mtproto/status", async (_req, res) => {
     res.json({ authorized, phone: me?.phone || phone || null, chats: dialogs.map(d => ({ id: String(d.id), title: d.title || d.name || "Telegram chat", type: d.isChannel ? "channel" : d.isGroup ? "group" : "private" })) });
   } catch (e) { res.status(502).json({ detail: e.message }); }
 });
+let qrExpiresAt = 0;
+app.post("/v1/mtproto/auth/qr/start", async (_req, res) => {
+  try {
+    await ensureClient();
+    if (authorized) return res.json({ ok: true, authorized: true });
+    const result = await client.invoke(new Api.auth.ExportLoginToken({ apiId, apiHash: TELEGRAM_API_HASH, exceptIds: [] }));
+    if (!(result instanceof Api.auth.LoginToken)) return res.status(409).json({ detail: "Telegram yêu cầu chuyển DC trước khi tạo liên kết. Hãy dùng đăng nhập OTP dự phòng." });
+    qrExpiresAt = Number(result.expires || 0) * 1000;
+    const token = Buffer.from(result.token).toString("base64url");
+    res.json({ ok: true, authorized: false, url: "tg://login?token=" + token, expiresAt: qrExpiresAt });
+  } catch (e) { res.status(400).json({ detail: e.message }); }
+});
+app.get("/v1/mtproto/auth/qr/status", async (_req, res) => {
+  try {
+    await ensureClient();
+    if (authorized || await client.checkAuthorization()) {
+      authorized = true; await persist();
+      return res.json({ ok: true, authorized: true });
+    }
+    if (!qrExpiresAt || Date.now() > qrExpiresAt) return res.json({ ok: true, authorized: false, expired: true });
+    const result = await client.invoke(new Api.auth.ExportLoginToken({ apiId, apiHash: TELEGRAM_API_HASH, exceptIds: [] }));
+    if (result instanceof Api.auth.LoginTokenSuccess) {
+      authorized = true;
+      phone = result.authorization?.user?.phone || phone;
+      await persist();
+      return res.json({ ok: true, authorized: true });
+    }
+    if (result instanceof Api.auth.LoginToken) {
+      qrExpiresAt = Number(result.expires || 0) * 1000;
+      const token = Buffer.from(result.token).toString("base64url");
+      return res.json({ ok: true, authorized: false, url: "tg://login?token=" + token, expiresAt: qrExpiresAt });
+    }
+    if (result instanceof Api.auth.LoginTokenMigrateTo) return res.status(409).json({ detail: "Telegram yêu cầu chuyển máy chủ đăng nhập. Hãy thử lại hoặc dùng OTP." });
+    return res.json({ ok: true, authorized: false });
+  } catch (e) { res.status(400).json({ detail: e.message }); }
+});
 app.post("/v1/mtproto/auth/start", async (req, res) => {
   try {
     phone = String(req.body.phone || "").trim();
