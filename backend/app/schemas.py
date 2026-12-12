@@ -1,15 +1,23 @@
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, EmailStr
 
 class LoginIn(BaseModel):
-    username: str
-    password: str
+    username: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=1, max_length=200)
     otp_code: str | None = None
+
+class PasswordResetRequestIn(BaseModel):
+    username_or_email: str = Field(min_length=3, max_length=254)
+
+class PasswordResetConfirmIn(BaseModel):
+    token: str = Field(min_length=32, max_length=256)
+    new_password: str = Field(min_length=12, max_length=200)
 
 class AdminIn(BaseModel):
     username: str = Field(min_length=3, max_length=80, pattern=r"^[a-zA-Z0-9_.-]+$")
     password: str = Field(min_length=12, max_length=200)
     role: str = Field(default="operator", pattern="^(admin|operator|viewer)$")
+    recovery_email: EmailStr | None = None
 
 class OtpIn(BaseModel):
     code: str = Field(min_length=6, max_length=8)
