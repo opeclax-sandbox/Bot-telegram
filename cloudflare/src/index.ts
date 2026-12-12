@@ -77,6 +77,7 @@ export class HubDatabase {
         "CREATE TABLE IF NOT EXISTS deliveries(campaign_id INTEGER, user_id INTEGER, status TEXT DEFAULT 'pending', error TEXT, PRIMARY KEY(campaign_id, user_id))",
         "CREATE TABLE IF NOT EXISTS telegram_chats(id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER NOT NULL, chat_id TEXT NOT NULL, title TEXT NOT NULL, username TEXT, chat_type TEXT NOT NULL, invite_link TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(bot_id,chat_id))",
         "CREATE TABLE IF NOT EXISTS ai_workflows(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, trigger_type TEXT NOT NULL, instruction TEXT NOT NULL, status TEXT DEFAULT 'draft', created_by TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS ai_workflow_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, workflow_id INTEGER NOT NULL, input_json TEXT, output_text TEXT, status TEXT NOT NULL, error TEXT, created_by TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS mtproto_account(id INTEGER PRIMARY KEY CHECK(id=1), phone TEXT, session_enc TEXT, pending_phone TEXT, pending_hash_enc TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, detail TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
       ];
@@ -215,6 +216,40 @@ export class HubDatabase {
         const id = this.rows("SELECT last_insert_rowid() AS id")[0].id;
         this.rows("INSERT INTO audit(action,detail) VALUES('workflow.drafted',?)", String(id));
         return json(this.rows("SELECT id,name,trigger_type,instruction,status,created_by,created_at FROM ai_workflows WHERE id=?", id)[0], 201);
+      }
+      const workflowRunMatch = path.match(/^\\/v1\\/workflows\\/(\\d+)\\/run$/);
+      if (workflowRunMatch && request.method === "POST") {
+        if (!["admin", "operator"].includes(role)) return json({ detail: "Forbidden" }, 403);
+        const workflowId = Number(workflowRunMatch[1]);
+        const workflow = this.rows("SELECT id,name,instruction FROM ai_workflows WHERE id=?", workflowId)[0];
+        if (!workflow) return json({ detail: "Workflow không tồn tại." }, 404);
+        const body = await request.json() as any;
+        const input = body.input && typeof body.input === "object" ? body.input : {};
+        const auth = request.headers.get("authorization") || "";
+        try {
+          const upstream = await fetch("https://telegram-hub-mtproto-bridge.apiway.app/api/mtproto/ai/run", {
+            method: "POST",
+            headers: { authorization: auth, "content-type": "application/json" },
+            body: JSON.stringify({ instruction: workflow.instruction, input }),
+            signal: AbortSignal.timeout(30000)
+          });
+          const result = await upstream.json() as any;
+          if (!upstream.ok || !result.ok) {
+            const message = result.error || result.detail || "AI runtime không phản hồi.";
+            this.rows("INSERT INTO ai_workflow_runs(workflow_id,input_json,status,error,created_by) VALUES(?,?, 'failed', ?, ?)", workflowId, JSON.stringify(input), message, claims.sub);
+            this.rows("INSERT INTO audit(action,detail) VALUES('workflow.run_failed',?)", JSON.stringify({ id: workflowId, error: message }));
+            return json({ detail: message }, upstream.status || 502);
+          }
+          const output = String(result.output || "");
+          this.rows("INSERT INTO ai_workflow_runs(workflow_id,input_json,output_text,status,created_by) VALUES(?,?,?, 'success', ?)", workflowId, JSON.stringify(input), output, claims.sub);
+          this.rows("UPDATE ai_workflows SET status='executed' WHERE id=?", workflowId);
+          this.rows("INSERT INTO audit(action,detail) VALUES('workflow.executed',?)", JSON.stringify({ id: workflowId, name: workflow.name }));
+          return json({ ok: true, workflow_id: workflowId, output });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "AI runtime error";
+          this.rows("INSERT INTO ai_workflow_runs(workflow_id,input_json,status,error,created_by) VALUES(?,?, 'failed', ?, ?)", workflowId, JSON.stringify(input), message, claims.sub);
+          return json({ detail: "Không thể gọi AI runtime: " + message }, 502);
+        }
       }
       const workflowMatch = path.match(/^\/v1\/workflows\/(\d+)$/);
       if (workflowMatch && request.method === "DELETE") {
