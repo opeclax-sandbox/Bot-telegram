@@ -53,7 +53,7 @@ a.click();
 a.remove();
 URL.revokeObjectURL(url)}catch(e){setErr(e.message)}}async function loadAdmins(){try{setAdmins(await req('/v1/admins'))}catch(e){setErr(e.message)}}async function load(){if(!token)return;
 setLoading(true);
-const keys=['dashboard','bots','users','campaigns','media','audit','chats'];
+const keys=['dashboard','bots','users','campaigns','media','audit','chats','workflows'];
 try{
 const results=await Promise.allSettled(keys.map(k=>req('/v1/'+k)));
 const next={...data};const failed=[];
@@ -216,7 +216,7 @@ return created;})}}>
 <section className="panel">
 <h3><Workflow size={17}/> AI Workflow Studio</h3>
 <p>Khu vực thiết kế luồng tự động hóa cho Telegram Hub. Các mẫu dưới đây là cấu hình khởi tạo; việc chạy AI thực tế cần kết nối runtime/model SDK và khóa API phía backend, không đặt khóa trong trình duyệt.</p>
-<form onSubmit={e=>{e.preventDefault();setWorkflows([...workflows,{...workflowForm,id:Date.now()}]);setWorkflowForm({name:'',trigger:'new_subscriber',instruction:''})}}>
+<form onSubmit={e=>{e.preventDefault();act(async()=>{await req('/v1/workflows',{method:'POST',body:JSON.stringify({name:workflowForm.name,trigger_type:workflowForm.trigger,instruction:workflowForm.instruction})});setWorkflowForm({name:'',trigger:'new_subscriber',instruction:''});await load()})}}>
 <label>Tên workflow</label><input placeholder="Ví dụ: Chào mừng thành viên mới" value={workflowForm.name} onChange={e=>setWorkflowForm({...workflowForm,name:e.target.value})} required/>
 <label>Sự kiện kích hoạt</label><select value={workflowForm.trigger} onChange={e=>setWorkflowForm({...workflowForm,trigger:e.target.value})}><option value="new_subscriber">Thành viên mới</option><option value="new_message">Tin nhắn mới</option><option value="scheduled">Theo lịch</option><option value="manual">Chạy thủ công</option></select>
 <label>Chỉ dẫn cho AI</label><textarea placeholder="Mô tả nhiệm vụ, quy tắc và kết quả mong muốn…" value={workflowForm.instruction} onChange={e=>setWorkflowForm({...workflowForm,instruction:e.target.value})} required/>
@@ -224,7 +224,7 @@ return created;})}}>
 </form>
 </section>
 <section className="panel"><h3>SDK / Runtime connection</h3><p><b>Trạng thái: chưa kết nối.</b> Apiway AI Workspace hiện có công cụ quản lý app và workflow trong tài khoản Apiway, nhưng chưa có SDK endpoint/credential được cấu hình cho Cloudflare Worker này. Tôi không tự nhận đã tích hợp SDK hoặc kích hoạt AI khi chưa có runtime thực tế.</p><p>Kiến trúc tích hợp sẽ đặt adapter ở Worker, lưu API key bằng Cloudflare secret, gọi model ở server-side và ghi log/audit cho từng lần chạy.</p></section>
-{workflows.length>0&&<Rows rows={workflows} render={x=><><b>{x.name}</b><span>{x.trigger.replaceAll('_',' ')}</span><em>{x.instruction}</em><button onClick={()=>setWorkflows(workflows.filter(w=>w.id!==x.id))}>Xóa bản nháp</button></>}/>}
+{(data.workflows||[]).length>0&&<Rows rows={data.workflows} render={x=><><b>{x.name}</b><span>{x.trigger_type.replaceAll('_',' ')} · {x.status}</span><em>{x.instruction}</em><button onClick={()=>act(()=>req('/v1/workflows/'+x.id,{method:'DELETE'}))}>Xóa bản nháp</button></>}/>
 </>}
 {page==='users'&&<Rows rows={data.users} render={x=>
 <>
