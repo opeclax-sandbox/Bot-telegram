@@ -65,7 +65,7 @@ def _backup_digest(raw: str) -> str:
 
 def generate_backup_codes(db: Session, admin_id: int, count: int = 10) -> list[str]:
     db.execute(delete(TwoFactorBackupCode).where(TwoFactorBackupCode.admin_id == admin_id))
-    codes = [f"{secrets.token_hex(4).upper()[:4]}-{secrets.token_hex(4).upper()[:4]}" for _ in range(count)]
+    codes = [f"{secrets.token_hex(4).upper()}-{secrets.token_hex(4).upper()}" for _ in range(count)]
     for code in codes:
         db.add(TwoFactorBackupCode(admin_id=admin_id, code_hash=_backup_digest(code)))
     db.flush()
