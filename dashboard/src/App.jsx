@@ -1,5 +1,5 @@
 import React,{useEffect,useState}from'react';
-import {LayoutDashboard, Bot, Users, Send, Images, ClipboardList, Shield, LogOut, X, RefreshCw, Menu, Activity, Plus, ArrowUpRight, UserRound, KeyRound, MessageSquare, Radio, Workflow, Link2, Film, PlayCircle, Code2} from 'lucide-react';
+import {LayoutDashboard, Bot, Users, Send, Images, ClipboardList, Shield, LogOut, X, RefreshCw, Menu, Activity, Plus, ArrowUpRight, UserRound, KeyRound, MessageSquare, Radio, Workflow, Link2, Film, PlayCircle, Code2, Database} from 'lucide-react';
 const API=import.meta.env.VITE_API_URL||'';
 export default function App(){const[token,setToken]=useState(localStorage.getItem('hub_token')||'');
 const[page,setPage]=useState('dashboard');
@@ -48,13 +48,21 @@ const[apiKeyName,setApiKeyName]=useState('External Video App');
 const[createdApiKey,setCreatedApiKey]=useState('');
 const[apiKeyBusy,setApiKeyBusy]=useState(false);
 const[videoHistoryBusy,setVideoHistoryBusy]=useState(false);
+const[videoScanProgress,setVideoScanProgress]=useState('');
 const[scanSourceSelection,setScanSourceSelection]=useState([]);
-const[videoSearch,setVideoSearch]=useState('');
-const[videoSourceFilter,setVideoSourceFilter]=useState('all');
-const[videoFavoritesOnly,setVideoFavoritesOnly]=useState(false);
+const[videoSearch,setVideoSearch]=useState(()=>localStorage.getItem('hub_video_search')||'');
+const[videoSourceFilter,setVideoSourceFilter]=useState(()=>localStorage.getItem('hub_video_source_filter')||'all');
+const[videoFavoritesOnly,setVideoFavoritesOnly]=useState(()=>localStorage.getItem('hub_video_favorites_only')==='true');
 const[videoFavorites,setVideoFavorites]=useState(()=>{try{return JSON.parse(localStorage.getItem('hub_video_favorites')||'[]')}catch{return []}});
 
 const[videoBusy,setVideoBusy]=useState(false);
+const[archiveJobs,setArchiveJobs]=useState([]);
+const[archiveSource,setArchiveSource]=useState('');
+const[archiveMessage,setArchiveMessage]=useState('');
+const[archiveFile,setArchiveFile]=useState(null);
+const[archiveProgress,setArchiveProgress]=useState(0);
+const[archiveBusy,setArchiveBusy]=useState(false);
+const[archiveUploadId,setArchiveUploadId]=useState(()=>localStorage.getItem('hub_r2_upload_id')||'');
 const[workflowForm,setWorkflowForm]=useState({name:'',trigger:'new_subscriber',instruction:''});
 const[workflowOutput,setWorkflowOutput]=useState({});
 const[workflows,setWorkflows]=useState([]);
@@ -92,13 +100,72 @@ useEffect(()=>{if(token&&(page==='chats'||page==='videos'))runMtproto('status')}
 useEffect(()=>{if(!token||page!=='chats'||(mtprotoPhase!=='qr'&&mtprotoPhase!=='password'))return;const timer=setInterval(()=>runMtproto('auth/qr/status'),3000);return()=>clearInterval(timer)},[token,page,mtprotoPhase]);
 useEffect(()=>{if(token&&page==='admins')loadAdmins()},[token,page]);
 useEffect(()=>{if(token&&page==='api-docs')loadDeveloperKeys()},[token,page]);
+useEffect(()=>{if(token&&page==='archive'){loadVideoSources();loadArchiveJobs();if(!videoCatalog.total)syncVideoCatalog()}},[token,page]);
 useEffect(()=>{if(token&&page==='videos'){loadVideoSources();}},[token,page]);
 useEffect(()=>{if(token&&page==='all-videos'){loadVideoSources();runMtproto('status');if(!videoCatalog.total)syncVideoCatalog()}},[token,page]);
 useEffect(()=>{localStorage.setItem('hub_video_favorites',JSON.stringify(videoFavorites))},[videoFavorites]);
+useEffect(()=>{localStorage.setItem('hub_video_search',videoSearch)},[videoSearch]);
+useEffect(()=>{localStorage.setItem('hub_video_source_filter',videoSourceFilter)},[videoSourceFilter]);
+useEffect(()=>{localStorage.setItem('hub_video_favorites_only',String(videoFavoritesOnly))},[videoFavoritesOnly]);
 async function loadVideoSources(){try{setVideoSources(await req('/v1/video-sources'));}catch(e){setErr(e.message)}}
+async function loadArchiveJobs(){try{setArchiveJobs(await req('/v1/video-archive/jobs'));}catch(e){setErr(e.message)}}
+async function uploadArchivePart(jobId,partNumber,blob,onProgress){
+ return new Promise((resolve,reject)=>{
+  const xhr=new XMLHttpRequest();
+  xhr.open('PUT',API+'/v1/video-archive/'+encodeURIComponent(jobId)+'/part?part_number='+partNumber);
+  xhr.setRequestHeader('Authorization','Bearer '+token);
+  xhr.setRequestHeader('Content-Type',archiveFile.type||'application/octet-stream');
+  xhr.upload.onprogress=event=>{if(event.lengthComputable)onProgress(event.loaded)};
+  xhr.onload=()=>{let data={};try{data=JSON.parse(xhr.responseText||'{}')}catch{}if(xhr.status>=200&&xhr.status<300)resolve(data);else reject(Error(data.detail||'Part '+partNumber+' tải thất bại'))};
+  xhr.onerror=()=>reject(Error('Mạng bị gián đoạn ở part '+partNumber+'. Phiên tải đã được giữ để tiếp tục.'));
+  xhr.ontimeout=()=>reject(Error('Part '+partNumber+' quá thời gian. Hãy bấm tiếp tục để thử lại.'));
+  xhr.timeout=120000;
+  xhr.send(blob);
+ });
+}
+async function cancelArchiveUpload(){if(!archiveUploadId)return;try{await req('/v1/video-archive/'+encodeURIComponent(archiveUploadId)+'/abort',{method:'DELETE'});localStorage.removeItem('hub_r2_upload_id');setArchiveUploadId('');setArchiveProgress(0);await loadArchiveJobs();setErr('Đã hủy phiên tải lên.')}catch(e){setErr(e.message)}}
+async function uploadArchiveVideo(e){
+ e.preventDefault();
+ if(!archiveFile||!archiveSource||!archiveMessage){setErr('Chọn nguồn, video và tệp cần lưu.');return}
+ if(!window.confirm('Xác nhận video này do bạn sở hữu hoặc đã được chủ sở hữu cấp phép lưu trữ và phát trên website?'))return;
+ setArchiveBusy(true);setArchiveProgress(0);setErr('');
+ try{
+  let jobId=archiveUploadId;
+  let status;
+  if(jobId){
+   status=await req('/v1/video-archive/'+encodeURIComponent(jobId));
+   if(status.source_id!==archiveSource||String(status.message_id)!==String(archiveMessage)||status.filename!==archiveFile.name||Number(status.size_bytes)!==archiveFile.size){
+    throw Error('Tệp hoặc video không khớp phiên đang dở. Hãy hủy phiên cũ rồi chọn đúng tệp ban đầu.');
+   }
+  }else{
+   status=await req('/v1/video-archive/init',{method:'POST',body:JSON.stringify({source_id:archiveSource,message_id:archiveMessage,filename:archiveFile.name,content_type:archiveFile.type,size_bytes:archiveFile.size,rights_confirmed:true})});
+   jobId=status.id;setArchiveUploadId(jobId);localStorage.setItem('hub_r2_upload_id',jobId);
+  }
+  const partSize=Number(status.part_size||10*1024*1024);
+  const partCount=Math.ceil(archiveFile.size/partSize);
+  const completed=new Map((status.parts||[]).map(part=>[Number(part.partNumber),part]));
+  const doneBytes=()=>Array.from(completed.keys()).reduce((sum,n)=>sum+Math.min(partSize,archiveFile.size-(n-1)*partSize),0);
+  setArchiveProgress(Math.floor(doneBytes()/archiveFile.size*100));
+  for(let partNumber=1;partNumber<=partCount;partNumber++){
+   if(completed.has(partNumber))continue;
+   const start=(partNumber-1)*partSize,end=Math.min(archiveFile.size,start+partSize);
+   const blob=archiveFile.slice(start,end);
+   const baseBytes=doneBytes();
+   const result=await uploadArchivePart(jobId,partNumber,blob,loaded=>setArchiveProgress(Math.min(99,Math.floor((baseBytes+loaded)/archiveFile.size*100))));
+   completed.set(partNumber,result.part);
+   setArchiveProgress(Math.min(99,Math.floor(doneBytes()/archiveFile.size*100)));
+   await loadArchiveJobs();
+  }
+  const parts=Array.from(completed.values()).sort((a,b)=>a.partNumber-b.partNumber);
+  await req('/v1/video-archive/'+encodeURIComponent(jobId)+'/complete',{method:'POST',body:JSON.stringify({parts})});
+  localStorage.removeItem('hub_r2_upload_id');setArchiveUploadId('');setArchiveProgress(100);setArchiveFile(null);
+  await loadArchiveJobs();await syncVideoCatalog();setErr('');
+ }catch(error){setErr(error.message+' Phiên multipart vẫn được giữ; chọn lại đúng tệp rồi bấm tiếp tục.');await loadArchiveJobs()}
+ finally{setArchiveBusy(false)}
+}
 async function syncVideoCatalog(){setVideoBusy(true);try{const result=await req('/v1/video-catalog?limit=100');setVideoCatalog(result);setErr('');}catch(e){setErr(e.message)}finally{setVideoBusy(false)}}
 async function loadMoreVideoHistory(sourceId){const source=videoCatalog.sources?.find(x=>x.source_id===sourceId);if(!source?.has_more||!source.next_offset_id)return;setVideoHistoryBusy(true);try{const page=await req('/v1/video-catalog?source_id='+encodeURIComponent(sourceId)+'&offset_id='+encodeURIComponent(source.next_offset_id)+'&limit=100');setVideoCatalog(old=>{const incoming=page.sources?.[0];if(!incoming)return old;const sources=old.sources.map(x=>{if(x.source_id!==sourceId)return x;const seen=new Set((x.items||[]).map(v=>v.id));const added=(incoming.items||[]).filter(v=>!seen.has(v.id));return {...x,items:[...(x.items||[]),...added],has_more:incoming.has_more,next_offset_id:incoming.next_offset_id,scanned_messages:(x.scanned_messages||0)+(incoming.scanned_messages||0),error:incoming.error||null}});return {...old,sources,total:sources.reduce((n,x)=>n+(x.items||[]).length,0)}});setErr('')}catch(e){setErr(e.message)}finally{setVideoHistoryBusy(false)}}
-async function loadAllVideoHistory(sourceIds=null){setVideoHistoryBusy(true);try{let current=videoCatalog;const allowed=sourceIds?new Set(sourceIds):null;for(let pass=0;pass<3;pass++){const pending=(current.sources||[]).filter(x=>x.accessible&&x.has_more&&x.next_offset_id&&(!allowed||allowed.has(x.source_id)));if(!pending.length)break;for(const source of pending){try{const page=await req('/v1/video-catalog?source_id='+encodeURIComponent(source.source_id)+'&offset_id='+encodeURIComponent(source.next_offset_id)+'&limit=100');const incoming=page.sources?.[0];if(!incoming)continue;const seen=new Set((source.items||[]).map(v=>v.id));const added=(incoming.items||[]).filter(v=>!seen.has(v.id));current={...current,sources:current.sources.map(x=>x.source_id===source.source_id?{...x,items:[...(x.items||[]),...added],has_more:incoming.has_more,next_offset_id:incoming.next_offset_id,scanned_messages:(x.scanned_messages||0)+(incoming.scanned_messages||0),error:incoming.error||null}:x)};current.total=current.sources.reduce((n,x)=>n+(x.items||[]).length,0);setVideoCatalog(current)}catch(error){current={...current,sources:current.sources.map(x=>x.source_id===source.source_id?{...x,error:error.message}:x)}}}}setVideoCatalog(current);setErr('')}catch(e){setErr(e.message)}finally{setVideoHistoryBusy(false)}}
+async function loadAllVideoHistory(sourceIds=null){setVideoHistoryBusy(true);setVideoScanProgress('Đang chuẩn bị quét toàn bộ lịch sử…');try{let current=videoCatalog;const allowed=sourceIds?.length?new Set(sourceIds):null;const blocked=new Set();let pages=0;while(true){const pending=(current.sources||[]).filter(x=>x.accessible&&x.has_more&&x.next_offset_id&&(!allowed||allowed.has(x.source_id))&&!blocked.has(x.source_id));if(!pending.length)break;let progressed=false;for(const source of pending){try{setVideoScanProgress('Đang quét '+source.source_name+' · '+pages+' lượt trang đã xử lý');const page=await req('/v1/video-catalog?source_id='+encodeURIComponent(source.source_id)+'&offset_id='+encodeURIComponent(source.next_offset_id)+'&limit=100');const incoming=page.sources?.[0];if(!incoming){blocked.add(source.source_id);continue}const seen=new Set((source.items||[]).map(v=>v.id));const added=(incoming.items||[]).filter(v=>!seen.has(v.id));current={...current,sources:current.sources.map(x=>x.source_id===source.source_id?{...x,items:[...(x.items||[]),...added],has_more:incoming.has_more,next_offset_id:incoming.next_offset_id,scanned_messages:(x.scanned_messages||0)+(incoming.scanned_messages||0),error:incoming.error||null}:x)};current.total=current.sources.reduce((n,x)=>n+(x.items||[]).length,0);setVideoCatalog(current);pages++;progressed=true;if(incoming.error||(!incoming.has_more&&!incoming.next_offset_id))blocked.add(source.source_id);await new Promise(resolve=>setTimeout(resolve,250));}catch(error){blocked.add(source.source_id);current={...current,sources:current.sources.map(x=>x.source_id===source.source_id?{...x,error:error.message}:x)};setVideoCatalog(current)}}if(!progressed)break}setVideoCatalog(current);const remaining=(current.sources||[]).filter(x=>x.accessible&&x.has_more&&x.next_offset_id&&(!allowed||allowed.has(x.source_id)));setVideoScanProgress(remaining.length?'Đã dừng ở nguồn gặp lỗi; có thể bấm quét lại.':'Đã quét hết lịch sử của các nguồn được chọn.');setErr('')}catch(e){setErr(e.message);setVideoScanProgress('Quét bị gián đoạn; tiến độ đã lưu để tiếp tục.')}finally{setVideoHistoryBusy(false)}}
 async function signin(e){e.preventDefault();
 try{let j=await req('/v1/auth/login',{method:'POST',body:JSON.stringify({...login,otp_code:otp||null})});
 localStorage.setItem('hub_token',j.access_token);
@@ -178,14 +245,14 @@ if(!token)return <main className="login">
 <small>Tài khoản quản trị được khởi tạo an toàn qua Cloudflare.</small>
 </section>}
 </main>;
-let nav=[['dashboard','Tổng quan'],['bots','Bots'],['chats','Groups & Channels'],['users','Người dùng'],['campaigns','Chiến dịch'],['media','Media'],['workflows','AI Workflow'],['videos','Video Hub'],['all-videos','Tất cả video'],['player','Phát video'],['api-docs','API Docs'],['profile','Hồ sơ cá nhân'],['audit','Nhật ký'],['admins','Quản trị']];
+let nav=[['dashboard','Tổng quan'],['bots','Bots'],['chats','Groups & Channels'],['users','Người dùng'],['campaigns','Chiến dịch'],['media','Media'],['workflows','AI Workflow'],['videos','Video Hub'],['all-videos','Tất cả video'],['player','Phát video'],['archive','Kho lưu trữ R2'],['api-docs','API Docs'],['profile','Hồ sơ cá nhân'],['audit','Nhật ký'],['admins','Quản trị']];
 return <div className="app">
 {menuOpen&&<button className="menu-scrim" aria-label="Đóng menu" onClick={()=>setMenuOpen(false)}/>}
 <aside className={menuOpen?'navigation open':'navigation'} aria-label="Menu điều hướng">
 <div className="nav-brand"><span className="brand-mark">◈</span><div><b>Telegram Hub</b><small>CONTROL CENTER</small></div><button className="nav-close" onClick={()=>setMenuOpen(false)} aria-label="Đóng menu"><X size={18}/></button></div>
-<div className="nav-section"><small>WORKSPACE</small>{nav.slice(0,11).map(([id,n])=>
-<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({dashboard:<LayoutDashboard/>,bots:<Bot/>,chats:<MessageSquare/>,users:<Users/>,campaigns:<Send/>,media:<Images/>,workflows:<Workflow/>,profile:<UserRound/>,videos:<Film/>, 'all-videos':<Film/>,player:<PlayCircle/>,'api-docs':<Code2/>})[id]}</span><span className="nav-label">{n}</span></button>)}</div>
-<div className="nav-section"><small>SYSTEM</small>{nav.slice(11).map(([id,n])=>
+<div className="nav-section"><small>WORKSPACE</small>{nav.slice(0,12).map(([id,n])=>
+<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({dashboard:<LayoutDashboard/>,bots:<Bot/>,chats:<MessageSquare/>,users:<Users/>,campaigns:<Send/>,media:<Images/>,workflows:<Workflow/>,profile:<UserRound/>,videos:<Film/>, 'all-videos':<Film/>,player:<PlayCircle/>,archive:<Database/>,'api-docs':<Code2/>})[id]}</span><span className="nav-label">{n}</span></button>)}</div>
+<div className="nav-section"><small>SYSTEM</small>{nav.slice(12).map(([id,n])=>
 <button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{id==='audit'?<ClipboardList/>:<Shield/>}</span><span className="nav-label">{n}</span></button>)}</div>
 <div className="nav-bottom"><span className={'status-dot '+(health==='online'?'is-online':health==='offline'?'is-offline':'is-checking')}/><span>Cloudflare Worker</span><small>{health==='online'?'API ĐANG HOẠT ĐỘNG':health==='offline'?'API KHÔNG KẾT NỐI':'ĐANG KIỂM TRA API'}</small><button onClick={()=>{localStorage.removeItem('hub_token');setToken('');setMenuOpen(false)}}><LogOut size={15}/> Đăng xuất</button></div>
 </aside>
@@ -321,6 +388,21 @@ return created;})}}>
  <section className="panel api-reference"><h3>1. Xác thực</h3><p>Gửi API key qua header <code>X-API-Key</code>. Không truyền key trong query string hoặc mã nguồn frontend công khai.</p><pre>{'X-API-Key: th_live_YOUR_KEY'}</pre><h3>2. Danh sách video đủ điều kiện phát</h3><div className="api-method"><b>GET</b><code>/videos?limit=30&amp;offset=0&amp;q=keyword</code></div><pre>{'curl \"https://hub.ocodejs.studio/external/v1/videos?limit=30\" \\\n  -H \"X-API-Key: th_live_YOUR_KEY\"'}</pre><p>Chỉ trả các mục có URL media HTTPS và đã được quản trị viên xác nhận quyền phát hành. Giới hạn limit 1–100.</p><h3>3. Chi tiết một video</h3><div className="api-method"><b>GET</b><code>/videos/{'{source_id}'}/{'{message_id}'}</code></div><pre>{'GET /external/v1/videos/-1001234567890/456'}</pre><h3>4. Đăng ký URL phát hợp lệ</h3><div className="api-method api-admin-method"><b>PUT</b><code>/v1/video-catalog/{'{source_id}'}/{'{message_id}'}/playback</code></div><p>Chỉ admin mới được gọi bằng JWT quản trị. Chỉ đăng ký URL HTTPS của file/stream mà bạn sở hữu hoặc có giấy phép phân phối.</p><pre>{`curl -X PUT "https://hub.ocodejs.studio/v1/video-catalog/-1001234567890/456/playback" \\\n  -H "Authorization: Bearer ADMIN_JWT" \\\n  -H "Content-Type: application/json" \\\n  -d '{"playback_url":"https://cdn.example.com/licensed/movie.mp4","rights_confirmed":true}'`}</pre><h3>5. Phát trên website bên ngoài</h3><pre>{'<video controls playsinline src=\"VIDEO.playback_url\"></video>'}</pre><p>Với HLS (.m3u8), trình duyệt cần hỗ trợ HLS native hoặc tích hợp hls.js. API hiện chỉ cung cấp URL media đã duyệt; không proxy, tải hoặc phát lại file Telegram riêng tư.</p></section>
  <section className="panel"><h3>HTTP status</h3><div className="api-status-row"><b>200</b><span>Thành công</span></div><div className="api-status-row"><b>401</b><span>Thiếu, sai hoặc key đã thu hồi</span></div><div className="api-status-row"><b>404</b><span>Video không tồn tại hoặc chưa được duyệt phát</span></div><div className="api-status-row"><b>405</b><span>External API chỉ hỗ trợ GET</span></div></section>
  </>}
+{page==='archive'&&<>
+ <section className="panel video-hub-head"><div className="video-hub-title"><div><small>R2 VIDEO STORAGE</small><h3><Database size={19}/> Kho lưu trữ video</h3></div><button type="button" className="video-subtle-button" onClick={()=>{loadArchiveJobs();loadVideoSources()}}>Làm mới</button></div><p>Tải lên video do mày sở hữu hoặc đã được cấp phép. File được lưu trong Cloudflare R2, không đưa vào GitHub. Hỗ trợ multipart đến 100 GB, chia phần 10 MB và tiếp tục phần chưa xong khi mạng gián đoạn.</p><div className="notice"><b>Kiểm soát quyền</b><p>Chỉ admin, nguồn đang bật và đã được xác nhận quyền mới được phép lưu. Việc xác nhận trong Dashboard không thay thế hợp đồng hoặc giấy phép của chủ sở hữu.</p></div></section>
+ {currentAdmin?.role==='admin'?<section className="panel"><h3>Tải video có giấy phép lên R2</h3><form onSubmit={uploadArchiveVideo} className="archive-upload-form">
+ <label>Nguồn đã được xác nhận quyền</label><select value={archiveSource} onChange={e=>{setArchiveSource(e.target.value);setArchiveMessage('')}} required><option value="">Chọn nguồn</option>{videoSources.filter(x=>x.enabled&&x.rights_verified).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>
+ <label>Video trong danh mục</label><select value={archiveMessage} onChange={e=>setArchiveMessage(e.target.value)} required><option value="">Chọn video</option>{(videoCatalog.sources||[]).filter(x=>x.source_id===archiveSource).flatMap(x=>x.items||[]).map(x=><option key={x.message_id} value={x.message_id}>{x.title||'Video'} · #{x.message_id}</option>)}</select>
+ <label>Tệp video của mày</label><input type="file" accept="video/mp4,video/webm,video/quicktime,video/ogg,.mp4,.m4v,.mov,.webm,.ogv" onChange={e=>setArchiveFile(e.target.files?.[0]||null)} required/>
+ {archiveFile&&<small>{archiveFile.name} · {(archiveFile.size/1048576).toFixed(1)} MB</small>}
+ <label className="archive-confirm"><input type="checkbox" required/> Tôi xác nhận có quyền hợp pháp lưu trữ và phát tệp video này.</label>
+ <button type="submit" disabled={archiveBusy||!archiveSource||!archiveMessage||!archiveFile}>{archiveBusy?'Đang tải từng phần…':archiveUploadId?'Tiếp tục tải lên':'Tải lên kho R2'}</button>{archiveUploadId&&!archiveBusy&&<button type="button" className="video-subtle-button" onClick={cancelArchiveUpload}>Hủy phiên tải dở</button>}
+ {archiveBusy&&<div className="archive-progress"><div><span>Tiến độ multipart</span><b>{archiveProgress}%</b></div><progress max="100" value={archiveProgress}/></div>}
+ </form></section>:<section className="panel"><p>Chỉ tài khoản admin được tải video vào kho lưu trữ.</p></section>}
+ <section className="panel"><div className="video-panel-heading"><h3>Hàng đợi và lịch sử tải lên</h3><span className="video-count">{archiveJobs.length} tác vụ</span></div>
+ {archiveJobs.length?archiveJobs.map(job=><article className="archive-job" key={job.id}><div><b>{job.filename}</b><small>Nguồn {job.source_id} · Video #{job.message_id}</small><small>{(Number(job.size_bytes||0)/1048576).toFixed(1)} MB · {job.created_at?new Date(job.created_at+'Z').toLocaleString('vi-VN'):''}</small></div><div><span className={'archive-status '+job.status}>{job.status==='completed'?'Hoàn tất':job.status==='failed'?'Thất bại':job.status==='uploading'?'Đang tải':'Đang chờ'}</span><progress max="100" value={job.progress||0}/>{job.error&&<small className="error">{job.error}</small>}</div></article>):<p className="muted">Chưa có tác vụ tải lên.</p>}
+ </section>
+ </>}
 {page==='player'&&<>
  <section className="panel video-hub-head"><div className="video-hub-title"><div><small>VIDEO PLAYER</small><h3><PlayCircle size={19}/> Phát video</h3></div><button type="button" className="video-subtle-button" onClick={()=>setPage('all-videos')}>← Thư viện</button></div><p>Trình phát sử dụng đường dẫn media được cấp quyền hoặc nội dung Telegram cho phép nhúng.</p></section>
  <section className="panel video-player-panel">
@@ -339,7 +421,7 @@ return created;})}}>
 {!mtprotoStatus.authorized&&<div className="notice"><b>Chưa kết nối tài khoản Telegram.</b><p>Vào Groups &amp; Channels để đăng nhập Telegram cá nhân, sau đó quay lại đây và bấm Đồng bộ video.</p><button type="button" onClick={()=>setPage('chats')}>Kết nối Telegram</button></div>}
 </section>
 <section className="panel video-source-panel"><div className="video-panel-heading"><h3>Nguồn Telegram</h3><button type="button" className="video-subtle-button" onClick={loadVideoSources}>Tải lại nguồn</button></div>
-{videoSources.length?videoSources.map(source=><div className="video-source-row" key={source.id}><div><b>{source.name}</b><small>{source.id}</small></div><label className="video-toggle"><input type="checkbox" checked={!!source.enabled} onChange={async e=>{const enabled=e.target.checked;try{await req('/v1/video-sources/'+encodeURIComponent(source.id),{method:'PATCH',body:JSON.stringify({enabled})});setVideoSources(old=>old.map(x=>x.id===source.id?{...x,enabled}:x));}catch(error){setErr(error.message)}}}/><span>{source.enabled?'Bật':'Tắt'}</span></label></div>):<p className="muted">Đang tải danh sách nguồn…</p>}
+{videoSources.length?videoSources.map(source=><div className="video-source-row" key={source.id}><div><b>{source.name}</b><small>{source.id}</small><small>{source.rights_verified?'✓ Admin đã xác nhận quyền lưu trữ':'Chưa xác nhận quyền lưu trữ'}</small>{source.rights_verified&&source.rights_note&&<small>Ghi chú: {source.rights_note}</small>}</div><div className="video-source-controls"><label className="video-toggle"><input type="checkbox" checked={!!source.enabled} onChange={async e=>{const enabled=e.target.checked;try{await req('/v1/video-sources/'+encodeURIComponent(source.id),{method:'PATCH',body:JSON.stringify({enabled})});setVideoSources(old=>old.map(x=>x.id===source.id?{...x,enabled}:x));}catch(error){setErr(error.message)}}}/><span>{source.enabled?'Bật':'Tắt'}</span></label>{currentAdmin?.role==='admin'&&<button type="button" className="video-subtle-button" onClick={async()=>{const approve=!source.rights_verified;if(approve&&!window.confirm('Xác nhận rằng bạn có quyền hợp pháp tải xuống và lưu trữ media từ nguồn '+source.name+' vào R2? Hãy chắc chắn có sự cho phép của chủ sở hữu nội dung.'))return;const note=approve?(window.prompt('Ghi chú hồ sơ cấp phép (tối đa 500 ký tự, không nhập bí mật):','')||''):'';try{const updated=await req('/v1/video-sources/'+encodeURIComponent(source.id)+'/rights',{method:'PATCH',body:JSON.stringify({rights_confirmed:approve,rights_note:note})});setVideoSources(old=>old.map(x=>x.id===source.id?{...x,...updated}:x));}catch(error){setErr(error.message)}}}>{source.rights_verified?'Thu hồi xác nhận quyền':'Xác nhận quyền lưu trữ'}</button>}</div></div>):<p className="muted">Đang tải danh sách nguồn…</p>}
 </section>
 <section className="panel video-results">
 <div className="video-panel-heading"><h3>Thư viện video</h3><span className="video-count">{videoCatalog.total||0} video</span></div>
@@ -352,8 +434,8 @@ return created;})}}>
 </section>
 </>}
 {page==='all-videos'&&<>
-<section className="panel video-hub-head"><div className="video-hub-title"><div><small>VIDEO LIBRARY</small><h3><Film size={18}/> Tất cả video</h3></div><button type="button" onClick={syncVideoCatalog} disabled={videoBusy}>{videoBusy?'Đang đồng bộ…':'Đồng bộ'}</button></div><p>Danh sách video tổng hợp từ tất cả nguồn Telegram đang bật và có thể truy cập.</p><div className="video-summary"><b>{videoCatalog.total||0}</b><span>video đã tìm thấy</span><b>{(videoCatalog.sources||[]).filter(x=>x.has_more).length}</b><span>nguồn còn lịch sử</span></div></section>
-<section className="panel video-results"><div className="video-panel-heading"><h3>Thư viện tổng hợp</h3><span className="video-count">{videoCatalog.total||0} video</span></div><div className="video-library-tools"><span>Gom từ mọi nguồn đang bật</span><button type="button" className="video-subtle-button" onClick={()=>setScanSourceSelection((videoCatalog.sources||[]).filter(x=>x.accessible&&x.has_more).map(x=>x.source_id))} disabled={videoHistoryBusy||!(videoCatalog.sources||[]).some(x=>x.accessible&&x.has_more)}>Chọn tất cả nguồn còn lịch sử</button><button type="button" className="video-subtle-button video-scan-primary" onClick={()=>loadAllVideoHistory(scanSourceSelection)} disabled={videoHistoryBusy||!scanSourceSelection.length}>{videoHistoryBusy?'Đang quét nhiều nguồn…':'Quét nhiều nguồn ('+scanSourceSelection.length+')'}</button></div><div className="video-multi-source-picker"><div><b>Chọn nguồn cần quét</b><small>Chọn nhiều nguồn; hệ thống xử lý lần lượt để hạn chế Telegram giới hạn tốc độ.</small></div>{(videoCatalog.sources||[]).filter(x=>x.accessible&&x.has_more).map(source=><label key={source.source_id}><input type="checkbox" checked={scanSourceSelection.includes(source.source_id)} onChange={e=>setScanSourceSelection(old=>e.target.checked?[...old,source.source_id]:old.filter(id=>id!==source.source_id))}/><span>{source.source_name}</span><small>{source.items?.length||0} video</small></label>)}{!(videoCatalog.sources||[]).some(x=>x.accessible&&x.has_more)&&<p className="muted">Không còn nguồn khả dụng cần quét.</p>}</div>
+<section className="panel video-hub-head"><div className="video-hub-title"><div><small>VIDEO LIBRARY</small><h3><Film size={18}/> Tất cả video</h3></div><button type="button" onClick={syncVideoCatalog} disabled={videoBusy}>{videoBusy?'Đang đồng bộ…':'Đồng bộ'}</button></div><p>Danh sách video tổng hợp từ tất cả nguồn Telegram đang bật và có thể truy cập.</p><div className="video-summary"><b>{videoCatalog.total||0}</b><span>video đã tìm thấy</span><b>{(videoCatalog.sources||[]).filter(x=>x.has_more).length}</b><span>nguồn còn lịch sử</span><b>{(videoCatalog.sources||[]).filter(x=>x.accessible).length}</b><span>nguồn truy cập được</span></div></section>
+<section className="panel video-results"><div className="video-panel-heading"><h3>Thư viện tổng hợp</h3><span className="video-count">{videoCatalog.total||0} video</span></div><div className="video-library-tools"><span>Gom từ mọi nguồn đang bật · bộ lọc được lưu trên thiết bị này</span><button type="button" className="video-subtle-button" onClick={()=>setScanSourceSelection((videoCatalog.sources||[]).filter(x=>x.accessible&&x.has_more).map(x=>x.source_id))} disabled={videoHistoryBusy||!(videoCatalog.sources||[]).some(x=>x.accessible&&x.has_more)}>Chọn tất cả nguồn còn lịch sử</button><button type="button" className="video-subtle-button video-scan-primary" onClick={()=>loadAllVideoHistory()} disabled={videoHistoryBusy||!(videoCatalog.sources||[]).some(x=>x.accessible&&x.has_more)}>{videoHistoryBusy?'Đang quét toàn bộ…':'Quét tất cả nguồn đến hết lịch sử'}</button></div><div className="video-multi-source-picker"><div><b>Chọn nguồn cần quét</b><small>Chọn nhiều nguồn; hệ thống xử lý lần lượt để hạn chế Telegram giới hạn tốc độ.</small></div>{(videoCatalog.sources||[]).filter(x=>x.accessible&&x.has_more).map(source=><label key={source.source_id}><input type="checkbox" checked={scanSourceSelection.includes(source.source_id)} onChange={e=>setScanSourceSelection(old=>e.target.checked?[...old,source.source_id]:old.filter(id=>id!==source.source_id))}/><span>{source.source_name}</span><small>{source.items?.length||0} video · {Number(source.scanned_messages||0).toLocaleString('vi-VN')} tin đã quét{source.has_more?' · còn tiếp':' · hoàn tất'}</small></label>)}{!(videoCatalog.sources||[]).some(x=>x.accessible&&x.has_more)&&<p className="muted">Không còn nguồn khả dụng cần quét.</p>}</div>
 <div className="video-library-filters"><input value={videoSearch} onChange={e=>setVideoSearch(e.target.value)} placeholder="Tìm tên video hoặc nguồn Telegram…"/><select value={videoSourceFilter} onChange={e=>setVideoSourceFilter(e.target.value)}><option value="all">Tất cả nguồn</option>{(videoCatalog.sources||[]).map(source=><option key={source.source_id} value={source.source_id}>{source.source_name}</option>)}</select><button type="button" className={videoFavoritesOnly?'active':''} onClick={()=>setVideoFavoritesOnly(x=>!x)}>★ {videoFavoritesOnly?'Đang xem yêu thích':'Chỉ yêu thích'}</button><span>{filteredVideoItems.length} kết quả</span></div>
 {filteredVideoItems.map(item=><article className="video-item" key={item.id}><div className="video-thumb"><Film size={23}/></div><div className="video-item-info"><b>{item.title||'Video Telegram'}</b><small>{item._source} · {item.date?new Date(item.date).toLocaleString('vi-VN'):'Chưa rõ ngày'}{item.duration_seconds?' · '+Math.floor(item.duration_seconds/60)+':'+String(item.duration_seconds%60).padStart(2,'0'):''}</small><small>{(Number(item.size_bytes||0)/1048576).toFixed(1)} MB</small><div className="video-item-actions"><button type="button" className="video-play-button" onClick={()=>{setSelectedVideo(item);setPage('player')}}><PlayCircle size={15}/> Mở</button><button type="button" className="video-favorite-button" aria-label="Đánh dấu yêu thích" onClick={()=>setVideoFavorites(old=>old.includes(item.id)?old.filter(id=>id!==item.id):[...old,item.id])}>{videoFavorites.includes(item.id)?'★ Đã thích':'☆ Yêu thích'}</button><a href={item.telegram_url} target="_blank" rel="noreferrer">Bài gốc ↗</a></div></div></article>)}
 {!filteredVideoItems.length&&<p className="muted video-empty-source">{videoFavoritesOnly?'Chưa có video yêu thích phù hợp.':'Không tìm thấy video khớp bộ lọc.'}</p>}
