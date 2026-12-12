@@ -29,7 +29,7 @@ async function api(env:Env,request:Request){const id=env.HUB_DB.idFromName("tele
 async function mtprotoBridge(request:Request):Promise<Response>{
  const auth=request.headers.get("authorization")||"";
  if(!auth.startsWith("Bearer "))return json({detail:"Unauthorized"},401);
- const path=new URL(request.url).pathname.replace(/^\\/v1\\/mtproto\\/?/,"");
+ const path=new URL(request.url).pathname.replace(/^\/v1\/mtproto\/?/,"");
  const method=request.method;
  let target="",payload:any={};
  if(method!=="GET"){try{payload=await request.json()}catch{return json({detail:"JSON không hợp lệ"},400)}}
@@ -217,7 +217,7 @@ export class HubDatabase {
         this.rows("INSERT INTO audit(action,detail) VALUES('workflow.drafted',?)", String(id));
         return json(this.rows("SELECT id,name,trigger_type,instruction,status,created_by,created_at FROM ai_workflows WHERE id=?", id)[0], 201);
       }
-      const workflowRunMatch = path.match(/^\\/v1\\/workflows\\/(\\d+)\\/run$/);
+      const workflowRunMatch = path.match(/^\/v1\/workflows\/(\d+)\/run$/);
       if (workflowRunMatch && request.method === "POST") {
         if (!["admin", "operator"].includes(role)) return json({ detail: "Forbidden" }, 403);
         const workflowId = Number(workflowRunMatch[1]);
