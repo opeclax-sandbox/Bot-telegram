@@ -246,9 +246,11 @@ return created;})}}>
 <section className="panel">
 <h3><MessageSquare size={17}/> Kết nối Group / Channel qua Bot API</h3>
 <p>Nhập Chat ID cá nhân hoặc Group/Channel. Với Chat ID cá nhân 1006015662083 đã điền sẵn, hãy chọn bot và bảo đảm tài khoản Telegram đã mở bot rồi bấm Start. Với Group/Channel, thêm bot và cấp quyền quản trị.</p>
-<form onSubmit={e=>{e.preventDefault();act(async()=>{await req('/v1/chats',{method:'POST',body:JSON.stringify({bot_id:Number(chatForm.bot_id),chat_id:chatForm.chat_id})});setChatForm({bot_id:'',chat_id:''});await load()})}}>
+<form onSubmit={e=>{e.preventDefault();act(async()=>{await req('/v1/chats',{method:'POST',body:JSON.stringify({bot_id:Number(chatForm.bot_id),chat_id:chatForm.chat_id})});setChatForm({bot_id:'',chat_id:'1006015662083'});await load()})}}>
 <label>Bot quản lý</label>
-<select value={chatForm.bot_id} onChange={e=>setChatForm({...chatForm,bot_id:e.target.value})} required><option value="">Chọn bot</option>{(data.bots||[]).filter(b=>b.enabled).map(b=><option key={b.id} value={b.id}>{b.name} · @{b.username}</option>)}</select>
+<select value={chatForm.bot_id} onChange={e=>setChatForm({...chatForm,bot_id:e.target.value})} required disabled={!(data.bots||[]).some(b=>b.enabled)}><option value="">{(data.bots||[]).some(b=>b.enabled)?"Chọn bot quản lý":"Chưa có bot đang bật"}</option>{(data.bots||[]).filter(b=>b.enabled).map(b=><option key={b.id} value={b.id}>{b.name} · @{b.username}</option>)}</select>
+{!(data.bots||[]).some(b=>b.enabled)&&<div className="notice" role="status"><b>Chưa có bot khả dụng để quản lý chat.</b><p>Hãy kết nối bot bằng token từ @BotFather trong mục Bots, sau đó quay lại đây và tải lại danh sách.</p><button type="button" onClick={()=>setPage("bots")}>Đi tới mục Bots</button> <button type="button" onClick={load}>Tải lại danh sách bot</button></div>}
+{(data.bots||[]).some(b=>!b.enabled)&&<p className="muted">Có {(data.bots||[]).filter(b=>!b.enabled).length} bot đang tắt. Bật bot trong mục Bots để chọn quản lý chat.</p>}
 <label>Chat ID hoặc @username</label>
 <input placeholder="1006015662083 hoặc -1001234567890 hoặc @username" value={chatForm.chat_id} onChange={e=>setChatForm({...chatForm,chat_id:e.target.value})} required/>
 <p>Chat cá nhân: người dùng phải bấm Start với bot. Group/Channel: bot phải có quyền quản trị. Hub xác minh trực tiếp qua Telegram trước khi lưu.</p>
