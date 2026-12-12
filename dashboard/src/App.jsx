@@ -90,22 +90,14 @@ if(!token)return <main className="login">
 </nav>
 {err&&<p className="error">{err}</p>}
 {resetToken?<section className="auth-card">
-<div className="auth-icon">↻</div>
-<h2>Đặt mật khẩu mới</h2>
-<p>Tạo mật khẩu mới có ít nhất 8 ký tự cho tài khoản của bạn.</p>
-<form onSubmit={confirmPasswordReset}>
-<input type="password" minLength="8" autoComplete="new-password" placeholder="Mật khẩu mới (tối thiểu 8 ký tự)" value={resetPassword} onChange={e=>setResetPassword(e.target.value)} required/>
-<button>Đặt lại mật khẩu</button>
-</form>
+<div className="auth-icon">!</div>
+<h2>Khôi phục mật khẩu chưa khả dụng</h2>
+<p>Luồng gửi email và xác nhận liên kết đặt lại mật khẩu chưa được triển khai ở backend. Không nhập mật khẩu mới tại màn hình này.</p>
+<button type="button" onClick={()=>{setResetToken('');setAuthTabRecover(false);window.history.replaceState({},'',window.location.pathname)}}>Quay lại đăng nhập</button>
 </section>:authTabRecover?<section className="auth-card">
-<div className="auth-icon">✉</div>
-<h2>Khôi phục qua Gmail</h2>
-<p>Nhập email khôi phục đã liên kết với tài khoản. Hệ thống sẽ gửi hướng dẫn đặt lại mật khẩu nếu email hợp lệ.</p>
-<form onSubmit={requestPasswordReset}>
-<label htmlFor="recovery-email">Email khôi phục</label>
-<input id="recovery-email" type="email" autoComplete="email" placeholder="name@gmail.com" value={recovery} onChange={e=>setRecovery(e.target.value)} required/>
-<button>Gửi liên kết qua email</button>
-</form>
+<div className="auth-icon">!</div>
+<h2>Khôi phục mật khẩu</h2>
+<p>Chức năng gửi email khôi phục chưa được cấu hình. Để tránh tạo cảm giác đã gửi email thành công, thao tác này hiện tạm khóa.</p>
 <button type="button" className="text-action" onClick={()=>setAuthTabRecover(false)}>← Quay lại đăng nhập</button>
 </section>:<section className="auth-card">
 <div className="auth-icon">◈</div>
