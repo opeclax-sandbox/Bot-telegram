@@ -477,7 +477,7 @@ export class HubDatabase {
         const playbackUrl = String(body.playback_url || "").trim();
         let parsed:URL;
         try { parsed = new URL(playbackUrl); } catch { return json({ detail:"playback_url must be an absolute HTTPS URL" },400); }
-        if (parsed.protocol !== "https:" || parsed.username || parsed.password || playbackUrl.length > 2048) return json({ detail:"Only credential-free HTTPS media URLs are accepted" },400);
+        if (parsed.protocol !== "https:" || parsed.username || parsed.password || playbackUrl.length > 2048 || !/\.(mp4|m4v|mov|webm|ogv|m3u8)$/i.test(parsed.pathname)) return json({ detail:"Use a direct HTTPS media URL ending in .mp4, .m4v, .mov, .webm, .ogv or .m3u8; credentials are not allowed." },400);
         if (body.rights_confirmed !== true) return json({ detail:"Explicit rights_confirmed=true is required" },400);
         const changed = this.rows("SELECT source_id FROM video_catalog_items WHERE source_id=? AND message_id=?",sourceId,messageId)[0];
         if (!changed) return json({ detail:"Catalog item not found. Sync the Telegram catalog first." },404);
@@ -530,7 +530,7 @@ export class HubDatabase {
         }
         const catalog = sources.map((source:any) => {
           const cursor = this.rows("SELECT next_offset_id,has_more,scanned_messages,accessible,error FROM video_source_cursors WHERE source_id=?", source.id)[0];
-          const items = this.rows("SELECT source_id,source_name,message_id,title,date,duration_seconds,size_bytes,telegram_url FROM video_catalog_items WHERE source_id=? ORDER BY date DESC,message_id DESC", source.id);
+          const items = this.rows("SELECT source_id,source_name,message_id,title,date,duration_seconds,size_bytes,telegram_url,playback_url,rights_verified FROM video_catalog_items WHERE source_id=? ORDER BY date DESC,message_id DESC", source.id);
           return { source_id: source.id, source_name: source.name, accessible: cursor ? !!cursor.accessible : true, items: items.map((item:any) => ({ ...item, id: item.source_id + ":" + item.message_id, playback: "telegram" })), has_more: cursor ? !!cursor.has_more : false, next_offset_id: cursor?.next_offset_id || null, scanned_messages: cursor?.scanned_messages || 0, error: cursor?.error || null };
         });
         return json({ ok: true, sources: catalog, total: catalog.reduce((n:number,x:any) => n + x.items.length, 0), page_size: result.page_size || 100 });
