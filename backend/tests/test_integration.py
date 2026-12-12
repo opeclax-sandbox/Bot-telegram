@@ -133,3 +133,50 @@ def test_campaign_sender_retries_transient_error_and_records_delivery(monkeypatc
     check.close()
     Base.metadata.drop_all(engine)
     engine.dispose()
+
+def test_login_rate_limit_returns_429(client, monkeypatch):
+    monkeypatch.setattr(main.settings, "auth_login_username_limit", 1)
+    assert client.post("/v1/auth/login", json={
+        "username": "admin", "password": "test-password-that-is-long"
+    }).status_code == 200
+    limited = client.post("/v1/auth/login", json={
+        "username": "admin", "password": "test-password-that-is-long"
+    })
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) > 0
+
+def test_account_lockout_after_repeated_bad_passwords(client, monkeypatch):
+    monkeypatch.setattr(main.settings, "auth_login_username_limit", 100)
+    monkeypatch.setattr(main.settings, "auth_login_ip_limit", 100)
+    for _ in range(main.settings.auth_lockout_threshold):
+        response = client.post("/v1/auth/login", json={
+            "username": "admin", "password": "incorrect-password"
+        })
+        assert response.status_code == 401
+    valid = client.post("/v1/auth/login", json={
+        "username": "admin", "password": "test-password-that-is-long"
+    })
+    assert valid.status_code == 401
+
+def test_password_recovery_is_single_use_and_revokes_sessions(client, monkeypatch):
+    headers = login(client)
+    assert client.patch("/v1/auth/recovery-email", headers=headers,
+                        json={"email": "admin-recovery@example.com"}).status_code == 200
+    delivered = {}
+    monkeypatch.setattr(auth_hardening, "send_recovery_email",
+                        lambda recipient, token: delivered.update({"recipient": recipient, "token": token}))
+    requested = client.post("/v1/auth/password-reset/request",
+                            json={"username_or_email": "admin"})
+    assert requested.status_code == 200
+    assert delivered["recipient"] == "admin-recovery@example.com"
+    token = delivered["token"]
+    reset = client.post("/v1/auth/password-reset/confirm",
+                        json={"token": token, "new_password": "new-secure-password-456"})
+    assert reset.status_code == 200
+    assert client.get("/v1/auth/me", headers=headers).status_code == 401
+    reused = client.post("/v1/auth/password-reset/confirm",
+                         json={"token": token, "new_password": "another-secure-password-789"})
+    assert reused.status_code == 400
+    assert client.post("/v1/auth/login", json={
+        "username": "admin", "password": "new-secure-password-456"
+    }).status_code == 200
