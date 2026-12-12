@@ -57,7 +57,7 @@ def record_login_failure(user: AdminUser, db: Session) -> None:
 def send_recovery_email(recipient: str, token: str) -> None:
     if not all([settings.smtp_host, settings.smtp_from_email]):
         raise RuntimeError("SMTP recovery email is not configured")
-    url = f"{settings.public_base_url.rstrip('/')}/?reset_token={token}"
+    url = f"{settings.public_base_url.rstrip('/')}/#reset_token={token}"
     message = EmailMessage()
     message["Subject"] = "Telegram Hub – Khôi phục mật khẩu"
     message["From"] = settings.smtp_from_email
