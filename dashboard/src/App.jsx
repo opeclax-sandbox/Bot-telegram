@@ -1,5 +1,5 @@
 import React,{useEffect,useState}from'react';
-import {LayoutDashboard, Bot, Users, Send, Images, ClipboardList, Shield, LogOut, X, RefreshCw, Menu, Activity, Plus, ArrowUpRight, UserRound, KeyRound, MessageSquare, Radio, Workflow, Link2, Film} from 'lucide-react';
+import {LayoutDashboard, Bot, Users, Send, Images, ClipboardList, Shield, LogOut, X, RefreshCw, Menu, Activity, Plus, ArrowUpRight, UserRound, KeyRound, MessageSquare, Radio, Workflow, Link2, Film, PlayCircle} from 'lucide-react';
 const API=import.meta.env.VITE_API_URL||'';
 export default function App(){const[token,setToken]=useState(localStorage.getItem('hub_token')||'');
 const[page,setPage]=useState('dashboard');
@@ -42,6 +42,7 @@ const[mtprotoQrLink,setMtprotoQrLink]=useState('');
 const[videoSources,setVideoSources]=useState([]);
 const[videoCatalog,setVideoCatalog]=useState({sources:[],total:0});
 const[videoView,setVideoView]=useState('all');
+const[selectedVideo,setSelectedVideo]=useState(null);
 const[videoHistoryBusy,setVideoHistoryBusy]=useState(false);
 const[videoBusy,setVideoBusy]=useState(false);
 const[workflowForm,setWorkflowForm]=useState({name:'',trigger:'new_subscriber',instruction:''});
@@ -162,14 +163,14 @@ if(!token)return <main className="login">
 <small>Tài khoản quản trị được khởi tạo an toàn qua Cloudflare.</small>
 </section>}
 </main>;
-let nav=[['dashboard','Tổng quan'],['bots','Bots'],['chats','Groups & Channels'],['users','Người dùng'],['campaigns','Chiến dịch'],['media','Media'],['workflows','AI Workflow'],['videos','Video Hub'],['all-videos','Tất cả video'],['profile','Hồ sơ cá nhân'],['audit','Nhật ký'],['admins','Quản trị']];
+let nav=[['dashboard','Tổng quan'],['bots','Bots'],['chats','Groups & Channels'],['users','Người dùng'],['campaigns','Chiến dịch'],['media','Media'],['workflows','AI Workflow'],['videos','Video Hub'],['all-videos','Tất cả video'],['player','Phát video'],['profile','Hồ sơ cá nhân'],['audit','Nhật ký'],['admins','Quản trị']];
 return <div className="app">
 {menuOpen&&<button className="menu-scrim" aria-label="Đóng menu" onClick={()=>setMenuOpen(false)}/>}
 <aside className={menuOpen?'navigation open':'navigation'} aria-label="Menu điều hướng">
 <div className="nav-brand"><span className="brand-mark">◈</span><div><b>Telegram Hub</b><small>CONTROL CENTER</small></div><button className="nav-close" onClick={()=>setMenuOpen(false)} aria-label="Đóng menu"><X size={18}/></button></div>
-<div className="nav-section"><small>WORKSPACE</small>{nav.slice(0,9).map(([id,n])=>
-<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({dashboard:<LayoutDashboard/>,bots:<Bot/>,chats:<MessageSquare/>,users:<Users/>,campaigns:<Send/>,media:<Images/>,workflows:<Workflow/>,profile:<UserRound/>,videos:<Film/>, 'all-videos':<Film/>})[id]}</span><span className="nav-label">{n}</span></button>)}</div>
-<div className="nav-section"><small>SYSTEM</small>{nav.slice(9).map(([id,n])=>
+<div className="nav-section"><small>WORKSPACE</small>{nav.slice(0,10).map(([id,n])=>
+<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({dashboard:<LayoutDashboard/>,bots:<Bot/>,chats:<MessageSquare/>,users:<Users/>,campaigns:<Send/>,media:<Images/>,workflows:<Workflow/>,profile:<UserRound/>,videos:<Film/>, 'all-videos':<Film/>,player:<PlayCircle/>})[id]}</span><span className="nav-label">{n}</span></button>)}</div>
+<div className="nav-section"><small>SYSTEM</small>{nav.slice(10).map(([id,n])=>
 <button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{id==='audit'?<ClipboardList/>:<Shield/>}</span><span className="nav-label">{n}</span></button>)}</div>
 <div className="nav-bottom"><span className={'status-dot '+(health==='online'?'is-online':health==='offline'?'is-offline':'is-checking')}/><span>Cloudflare Worker</span><small>{health==='online'?'API ĐANG HOẠT ĐỘNG':health==='offline'?'API KHÔNG KẾT NỐI':'ĐANG KIỂM TRA API'}</small><button onClick={()=>{localStorage.removeItem('hub_token');setToken('');setMenuOpen(false)}}><LogOut size={15}/> Đăng xuất</button></div>
 </aside>
@@ -293,6 +294,16 @@ return created;})}}>
 <button onClick={()=>act(()=>req('/v1/chats/'+x.id,{method:'DELETE'}))}>Ngắt kết nối</button>
 </>}/>
 </>}
+{page==='player'&&<>
+ <section className="panel video-hub-head"><div className="video-hub-title"><div><small>VIDEO PLAYER</small><h3><PlayCircle size={19}/> Phát video</h3></div><button type="button" className="video-subtle-button" onClick={()=>setPage('all-videos')}>← Thư viện</button></div><p>Trình phát sử dụng đường dẫn media được cấp quyền hoặc nội dung Telegram cho phép nhúng.</p></section>
+ <section className="panel video-player-panel">
+ {selectedVideo?<>
+ <div className="video-player-heading"><b>{selectedVideo.title||'Video Telegram'}</b><small>{selectedVideo._source||selectedVideo.source_name||'Telegram'} · {selectedVideo.date?new Date(selectedVideo.date).toLocaleString('vi-VN'):'Ngày đăng không rõ'}</small></div>
+ {(()=>{const direct=selectedVideo.playback_url||selectedVideo.video_url||selectedVideo.media_url;let safe='';try{const u=new URL(direct||'');if(u.protocol==='https:')safe=u.href}catch{}const match=(selectedVideo.telegram_url||'').match(/^https?:\/\/t\.me\/([A-Za-z0-9_]+)\/(\d+)/);return safe?<video className="video-native-player" controls playsInline preload="metadata" src={safe}>Trình duyệt không hỗ trợ phát video.</video>:match?<div className="telegram-embed-wrap"><iframe title="Telegram video post" src={'https://t.me/'+match[1]+'/'+match[2]+'?embed=1&mode=tme'} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen loading="lazy"/></div>:<div className="video-player-unavailable"><PlayCircle size={34}/><b>Bài đăng này chưa hỗ trợ phát nhúng</b><p>Nguồn Telegram không cung cấp URL media công khai. Mở bài gốc bằng tài khoản có quyền truy cập để xem video.</p><a href={selectedVideo.telegram_url} target="_blank" rel="noreferrer">Mở video trên Telegram ↗</a></div>})()}
+ <div className="video-player-meta"><span>{(Number(selectedVideo.size_bytes||0)/1048576).toFixed(1)} MB</span>{selectedVideo.duration_seconds? <span>{Math.floor(selectedVideo.duration_seconds/60)}:{String(selectedVideo.duration_seconds%60).padStart(2,'0')}</span>:null}<a href={selectedVideo.telegram_url} target="_blank" rel="noreferrer">Mở bài đăng gốc ↗</a></div>
+ </>:<div className="video-empty"><PlayCircle size={32}/><b>Chưa chọn video</b><p>Chọn một video trong mục Tất cả video để mở trình phát.</p><button type="button" onClick={()=>setPage('all-videos')}>Mở thư viện video</button></div>}
+ </section>
+ </>}
 {page==='videos'&&<>
 <section className="panel video-hub-head">
 <div className="video-hub-title"><div><small>TELEGRAM VIDEO CATALOG</small><h3><Film size={18}/> Video Hub</h3></div><button type="button" onClick={syncVideoCatalog} disabled={videoBusy||mtprotoBusy}>{videoBusy?<><RefreshCw size={15} className="spin"/> Đang đồng bộ…</>:<><RefreshCw size={15}/> Đồng bộ video</>}</button></div>
@@ -307,7 +318,7 @@ return created;})}}>
 <div className="video-panel-heading"><h3>Thư viện video</h3><span className="video-count">{videoCatalog.total||0} video</span></div>
 <div className="video-view-tabs"><button type="button" className={videoView==='all'?'active':''} onClick={()=>setVideoView('all')}>Tất cả video</button><button type="button" className={videoView==='sources'?'active':''} onClick={()=>setVideoView('sources')}>Theo nguồn</button></div>
 {videoView==='all'?<><div className="video-library-tools"><span>Đã tìm thấy {videoCatalog.total||0} video</span><button type="button" className="video-subtle-button" onClick={loadAllVideoHistory} disabled={videoHistoryBusy||!(videoCatalog.sources||[]).some(x=>x.has_more)}>{videoHistoryBusy?'Đang quét lịch sử…':'Quét tiếp lịch sử'}</button></div>
-{(videoCatalog.sources||[]).flatMap(source=>(source.items||[]).map(item=>({...item,_source:source.source_name}))).sort((a,b)=>new Date(b.date||0)-new Date(a.date||0)).map(item=><article className="video-item" key={item.id}><div className="video-thumb"><Film size={23}/></div><div className="video-item-info"><b>{item.title||'Video Telegram'}</b><small>{item._source} · {item.date?new Date(item.date).toLocaleString('vi-VN'):'Chưa rõ ngày'}{item.duration_seconds?' · '+Math.floor(item.duration_seconds/60)+':'+String(item.duration_seconds%60).padStart(2,'0'):''}</small><small>{(Number(item.size_bytes||0)/1048576).toFixed(1)} MB</small><a href={item.telegram_url} target="_blank" rel="noreferrer">Mở bài đăng gốc trên Telegram ↗</a></div></article>)}
+{(videoCatalog.sources||[]).flatMap(source=>(source.items||[]).map(item=>({...item,_source:source.source_name}))).sort((a,b)=>new Date(b.date||0)-new Date(a.date||0)).map(item=><article className="video-item" key={item.id}><div className="video-thumb"><Film size={23}/></div><div className="video-item-info"><b>{item.title||'Video Telegram'}</b><small>{item._source} · {item.date?new Date(item.date).toLocaleString('vi-VN'):'Chưa rõ ngày'}{item.duration_seconds?' · '+Math.floor(item.duration_seconds/60)+':'+String(item.duration_seconds%60).padStart(2,'0'):''}</small><small>{(Number(item.size_bytes||0)/1048576).toFixed(1)} MB</small><div className="video-item-actions"><button type="button" className="video-play-button" onClick={()=>{setSelectedVideo(item);setPage('player')}}><PlayCircle size={15}/> Phát video</button><a href={item.telegram_url} target="_blank" rel="noreferrer">Bài gốc ↗</a></div></div></article>)}
 {!(videoCatalog.total||0)&&<div className="video-empty"><Film size={30}/><b>Chưa có video trong danh sách</b><p>Đồng bộ để quét 100 tin nhắn đầu tiên của mỗi nguồn đang bật.</p></div>}
 {(videoCatalog.sources||[]).some(x=>x.has_more)&&<p className="muted">Còn lịch sử chưa quét. Bấm nút phía trên để tiếp tục; mỗi lượt quét giới hạn số trang nhằm tránh quá tải Telegram.</p>}
 </>:<>{videoCatalog.sources?.length?videoCatalog.sources.map(source=><div className="video-source-results" key={source.source_id}><div className="video-source-results-head"><b>{source.source_name}</b><span>{source.accessible?(source.items?.length||0)+' video':'Không truy cập được'}</span></div>{source.error&&<p className="muted">{source.error}</p>}{source.items?.length?source.items.map(item=><article className="video-item" key={item.id}><div className="video-thumb"><Film size={23}/></div><div className="video-item-info"><b>{item.title||'Video Telegram'}</b><small>{item.date?new Date(item.date).toLocaleString('vi-VN'):'Chưa rõ ngày'}{item.duration_seconds?' · '+Math.floor(item.duration_seconds/60)+':'+String(item.duration_seconds%60).padStart(2,'0'):''}</small><small>{(Number(item.size_bytes||0)/1048576).toFixed(1)} MB</small><a href={item.telegram_url} target="_blank" rel="noreferrer">Mở bài đăng gốc trên Telegram ↗</a></div></article>):<p className="muted video-empty-source">{source.accessible?'Chưa tìm thấy video trong phần lịch sử đã quét.':'Tài khoản chưa tham gia hoặc không có quyền xem nguồn này.'}</p>}{source.has_more&&<button type="button" className="video-subtle-button" disabled={videoHistoryBusy} onClick={()=>loadMoreVideoHistory(source.source_id)}>{videoHistoryBusy?'Đang tải…':'Tải thêm lịch sử nguồn này'}</button>}</div>):<div className="video-empty"><Film size={30}/><b>Chưa có dữ liệu</b><p>Bấm Đồng bộ video để bắt đầu.</p></div>}</>}
