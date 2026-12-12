@@ -1,5 +1,5 @@
 import React,{useEffect,useState}from'react';
-import {LayoutDashboard, Bot, Users, Send, Images, ClipboardList, Shield, LogOut, X, RefreshCw, Menu, Activity, Plus, ArrowUpRight, UserRound, KeyRound, MessageSquare, Radio, Workflow, Link2, Film, PlayCircle} from 'lucide-react';
+import {LayoutDashboard, Bot, Users, Send, Images, ClipboardList, Shield, LogOut, X, RefreshCw, Menu, Activity, Plus, ArrowUpRight, UserRound, KeyRound, MessageSquare, Radio, Workflow, Link2, Film, PlayCircle, Code2} from 'lucide-react';
 const API=import.meta.env.VITE_API_URL||'';
 export default function App(){const[token,setToken]=useState(localStorage.getItem('hub_token')||'');
 const[page,setPage]=useState('dashboard');
@@ -43,6 +43,10 @@ const[videoSources,setVideoSources]=useState([]);
 const[videoCatalog,setVideoCatalog]=useState({sources:[],total:0});
 const[videoView,setVideoView]=useState('all');
 const[selectedVideo,setSelectedVideo]=useState(null);
+const[developerKeys,setDeveloperKeys]=useState([]);
+const[apiKeyName,setApiKeyName]=useState('External Video App');
+const[createdApiKey,setCreatedApiKey]=useState('');
+const[apiKeyBusy,setApiKeyBusy]=useState(false);
 const[videoHistoryBusy,setVideoHistoryBusy]=useState(false);
 const[videoBusy,setVideoBusy]=useState(false);
 const[workflowForm,setWorkflowForm]=useState({name:'',trigger:'new_subscriber',instruction:''});
@@ -64,7 +68,8 @@ a.download=filename||'media';
 document.body.appendChild(a);
 a.click();
 a.remove();
-URL.revokeObjectURL(url)}catch(e){setErr(e.message)}}async function loadAdmins(){try{setAdmins(await req('/v1/admins'))}catch(e){setErr(e.message)}}async function load(){if(!token)return;
+URL.revokeObjectURL(url)}catch(e){setErr(e.message)}}async function loadAdmins(){try{setAdmins(await req('/v1/admins'))}catch(e){setErr(e.message)}}
+async function loadDeveloperKeys(){try{setDeveloperKeys(await req('/v1/developer-keys'))}catch(e){setErr(e.message)}}async function load(){if(!token)return;
 setLoading(true);
 const keys=['dashboard','bots','users','campaigns','media','audit','chats','workflows'];
 try{
@@ -80,6 +85,7 @@ useEffect(()=>{load();checkHealth();loadCurrentAdmin()},[token]);
 useEffect(()=>{if(token&&(page==='chats'||page==='videos'))runMtproto('status')},[token,page]);
 useEffect(()=>{if(!token||page!=='chats'||(mtprotoPhase!=='qr'&&mtprotoPhase!=='password'))return;const timer=setInterval(()=>runMtproto('auth/qr/status'),3000);return()=>clearInterval(timer)},[token,page,mtprotoPhase]);
 useEffect(()=>{if(token&&page==='admins')loadAdmins()},[token,page]);
+useEffect(()=>{if(token&&page==='api-docs')loadDeveloperKeys()},[token,page]);
 useEffect(()=>{if(token&&page==='videos'){loadVideoSources();}},[token,page]);
 useEffect(()=>{if(token&&page==='all-videos'){loadVideoSources();runMtproto('status');if(!videoCatalog.total)syncVideoCatalog()}},[token,page]);
 async function loadVideoSources(){try{setVideoSources(await req('/v1/video-sources'));}catch(e){setErr(e.message)}}
@@ -163,14 +169,14 @@ if(!token)return <main className="login">
 <small>Tài khoản quản trị được khởi tạo an toàn qua Cloudflare.</small>
 </section>}
 </main>;
-let nav=[['dashboard','Tổng quan'],['bots','Bots'],['chats','Groups & Channels'],['users','Người dùng'],['campaigns','Chiến dịch'],['media','Media'],['workflows','AI Workflow'],['videos','Video Hub'],['all-videos','Tất cả video'],['player','Phát video'],['profile','Hồ sơ cá nhân'],['audit','Nhật ký'],['admins','Quản trị']];
+let nav=[['dashboard','Tổng quan'],['bots','Bots'],['chats','Groups & Channels'],['users','Người dùng'],['campaigns','Chiến dịch'],['media','Media'],['workflows','AI Workflow'],['videos','Video Hub'],['all-videos','Tất cả video'],['player','Phát video'],['api-docs','API Docs'],['profile','Hồ sơ cá nhân'],['audit','Nhật ký'],['admins','Quản trị']];
 return <div className="app">
 {menuOpen&&<button className="menu-scrim" aria-label="Đóng menu" onClick={()=>setMenuOpen(false)}/>}
 <aside className={menuOpen?'navigation open':'navigation'} aria-label="Menu điều hướng">
 <div className="nav-brand"><span className="brand-mark">◈</span><div><b>Telegram Hub</b><small>CONTROL CENTER</small></div><button className="nav-close" onClick={()=>setMenuOpen(false)} aria-label="Đóng menu"><X size={18}/></button></div>
-<div className="nav-section"><small>WORKSPACE</small>{nav.slice(0,10).map(([id,n])=>
-<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({dashboard:<LayoutDashboard/>,bots:<Bot/>,chats:<MessageSquare/>,users:<Users/>,campaigns:<Send/>,media:<Images/>,workflows:<Workflow/>,profile:<UserRound/>,videos:<Film/>, 'all-videos':<Film/>,player:<PlayCircle/>})[id]}</span><span className="nav-label">{n}</span></button>)}</div>
-<div className="nav-section"><small>SYSTEM</small>{nav.slice(10).map(([id,n])=>
+<div className="nav-section"><small>WORKSPACE</small>{nav.slice(0,11).map(([id,n])=>
+<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({dashboard:<LayoutDashboard/>,bots:<Bot/>,chats:<MessageSquare/>,users:<Users/>,campaigns:<Send/>,media:<Images/>,workflows:<Workflow/>,profile:<UserRound/>,videos:<Film/>, 'all-videos':<Film/>,player:<PlayCircle/>,'api-docs':<Code2/>})[id]}</span><span className="nav-label">{n}</span></button>)}</div>
+<div className="nav-section"><small>SYSTEM</small>{nav.slice(11).map(([id,n])=>
 <button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{id==='audit'?<ClipboardList/>:<Shield/>}</span><span className="nav-label">{n}</span></button>)}</div>
 <div className="nav-bottom"><span className={'status-dot '+(health==='online'?'is-online':health==='offline'?'is-offline':'is-checking')}/><span>Cloudflare Worker</span><small>{health==='online'?'API ĐANG HOẠT ĐỘNG':health==='offline'?'API KHÔNG KẾT NỐI':'ĐANG KIỂM TRA API'}</small><button onClick={()=>{localStorage.removeItem('hub_token');setToken('');setMenuOpen(false)}}><LogOut size={15}/> Đăng xuất</button></div>
 </aside>
@@ -294,6 +300,18 @@ return created;})}}>
 <button onClick={()=>act(()=>req('/v1/chats/'+x.id,{method:'DELETE'}))}>Ngắt kết nối</button>
 </>}/>
 </>}
+{page==='api-docs'&&<>
+ <section className="panel api-docs-hero"><small>DEVELOPER PLATFORM / V1</small><h3><Code2 size={19}/> External Video API</h3><p>API đọc danh mục và phát video được cấp quyền. Base URL:</p><code>https://hub.ocodejs.studio/external/v1</code><div className="api-docs-badges"><span>HTTPS</span><span>JSON</span><span>API Key</span><span>Read-only</span></div></section>
+ <section className="panel api-key-panel"><h3>API keys</h3><p>Tạo key riêng cho từng website hoặc ứng dụng. Key chỉ hiển thị một lần; lưu ở backend của ứng dụng, không nhúng vào JavaScript phía trình duyệt.</p>
+ <form onSubmit={async e=>{e.preventDefault();setApiKeyBusy(true);setCreatedApiKey('');try{const result=await req('/v1/developer-keys',{method:'POST',body:JSON.stringify({name:apiKeyName})});setCreatedApiKey(result.api_key);await loadDeveloperKeys()}catch(error){setErr(error.message)}finally{setApiKeyBusy(false)}}}>
+ <label>Tên ứng dụng</label><input value={apiKeyName} onChange={e=>setApiKeyName(e.target.value)} maxLength={80} required placeholder="Tên website / ứng dụng"/>
+ <button type="submit" disabled={apiKeyBusy||!apiKeyName.trim()}>{apiKeyBusy?'Đang tạo…':'＋ Tạo API key'}</button></form>
+ {createdApiKey&&<div className="api-key-created"><b>Key mới — sao chép ngay, chỉ hiển thị lần này</b><code>{createdApiKey}</code><button type="button" onClick={()=>navigator.clipboard?.writeText(createdApiKey)}>Sao chép API key</button></div>}
+ {developerKeys.map(k=><div className="api-key-row" key={k.id}><div><b>{k.name}</b><small>{k.created_at} · {k.last_used_at?'Dùng gần nhất: '+k.last_used_at:'Chưa sử dụng'}</small></div><span className={k.revoked?'revoked':'key-active'}>{k.revoked?'Đã thu hồi':'Hoạt động'}</span>{!k.revoked&&<button type="button" className="api-revoke" onClick={async()=>{if(!confirm('Thu hồi API key này? Ứng dụng đang dùng key sẽ bị ngắt.'))return;try{await req('/v1/developer-keys/'+encodeURIComponent(k.id),{method:'DELETE'});await loadDeveloperKeys()}catch(error){setErr(error.message)}}}>Thu hồi</button>}</div>)}
+ </section>
+ <section className="panel api-reference"><h3>1. Xác thực</h3><p>Gửi API key qua header <code>X-API-Key</code>. Không truyền key trong query string hoặc mã nguồn frontend công khai.</p><pre>{'X-API-Key: th_live_YOUR_KEY'}</pre><h3>2. Danh sách video đủ điều kiện phát</h3><div className="api-method"><b>GET</b><code>/videos?limit=30&amp;offset=0&amp;q=keyword</code></div><pre>{'curl \"https://hub.ocodejs.studio/external/v1/videos?limit=30\" \\\n  -H \"X-API-Key: th_live_YOUR_KEY\"'}</pre><p>Chỉ trả các mục có URL media HTTPS và đã được quản trị viên xác nhận quyền phát hành. Giới hạn limit 1–100.</p><h3>3. Chi tiết một video</h3><div className="api-method"><b>GET</b><code>/videos/{'{source_id}'}/{'{message_id}'}</code></div><pre>{'GET /external/v1/videos/-1001234567890/456'}</pre><h3>4. Đăng ký URL phát hợp lệ</h3><div className="api-method api-admin-method"><b>PUT</b><code>/v1/video-catalog/{'{source_id}'}/{'{message_id}'}/playback</code></div><p>Chỉ admin mới được gọi bằng JWT quản trị. Chỉ đăng ký URL HTTPS của file/stream mà bạn sở hữu hoặc có giấy phép phân phối.</p><pre>{'curl -X PUT \"https://hub.ocodejs.studio/v1/video-catalog/-1001234567890/456/playback\" \\\n  -H \"Authorization: Bearer ADMIN_JWT\" \\\n  -H \"Content-Type: application/json\" \\\n  -d \\'{\"playback_url\":\"https://cdn.example.com/licensed/movie.mp4\",\"rights_confirmed\":true}\\''}</pre><h3>5. Phát trên website bên ngoài</h3><pre>{'<video controls playsinline src=\"VIDEO.playback_url\"></video>'}</pre><p>Với HLS (.m3u8), trình duyệt cần hỗ trợ HLS native hoặc tích hợp hls.js. API hiện chỉ cung cấp URL media đã duyệt; không proxy, tải hoặc phát lại file Telegram riêng tư.</p></section>
+ <section className="panel"><h3>HTTP status</h3><div className="api-status-row"><b>200</b><span>Thành công</span></div><div className="api-status-row"><b>401</b><span>Thiếu, sai hoặc key đã thu hồi</span></div><div className="api-status-row"><b>404</b><span>Video không tồn tại hoặc chưa được duyệt phát</span></div><div className="api-status-row"><b>405</b><span>External API chỉ hỗ trợ GET</span></div></section>
+ </>}
 {page==='player'&&<>
  <section className="panel video-hub-head"><div className="video-hub-title"><div><small>VIDEO PLAYER</small><h3><PlayCircle size={19}/> Phát video</h3></div><button type="button" className="video-subtle-button" onClick={()=>setPage('all-videos')}>← Thư viện</button></div><p>Trình phát sử dụng đường dẫn media được cấp quyền hoặc nội dung Telegram cho phép nhúng.</p></section>
  <section className="panel video-player-panel">
