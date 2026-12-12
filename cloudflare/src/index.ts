@@ -614,7 +614,7 @@ export class HubDatabase {
         const allowedExt = new Set(["mp4","m4v","mov","webm","ogv"]);
         const partSize = 10 * 1024 * 1024;
         if (!rightsConfirmed) return json({detail:"Cần xác nhận có quyền lưu trữ video."},400);
-        if (!sourceId || !/^\d+$/.test(messageId) || !filename || filename.length>240 || !Number.isSafeInteger(sizeBytes) || sizeBytes<=0 || sizeBytes>100*1024*1024*1024) return json({detail:"Thông tin video không hợp lệ. Giới hạn tối đa hiện tại là 100 GB."},400);
+        if (!sourceId || !/^\d+$/.test(messageId) || !filename || filename.length>240 || !Number.isSafeInteger(sizeBytes) || sizeBytes<=0 || sizeBytes>10000*10*1024*1024) return json({detail:"Thông tin video không hợp lệ. Giới hạn tối đa hiện tại là 100 GB."},400);
         if (!allowedTypes.has(contentType) || !allowedExt.has(ext)) return json({detail:"Chỉ nhận video MP4, M4V, MOV, WebM hoặc OGV."},400);
         const source = this.rows("SELECT source_id FROM video_sources WHERE source_id=? AND enabled=1 AND rights_verified=1",sourceId)[0];
         if (!source) return json({detail:"Nguồn đang tắt hoặc chưa được admin xác nhận quyền lưu trữ."},403);
@@ -636,9 +636,9 @@ export class HubDatabase {
         const job = this.rows("SELECT * FROM video_archive_jobs WHERE id=?",id)[0];
         if (!job) return json({detail:"Không tìm thấy phiên tải lên."},404);
         const source = this.rows("SELECT source_id FROM video_sources WHERE source_id=? AND enabled=1 AND rights_verified=1",job.source_id)[0];
-        if (!source) return json({detail:"Nguồn đã tắt hoặc quyền lưu trữ đã bị thu hồi. Phiên tải lên bị khóa."},403);
+        if (!source && !(request.method === "DELETE" && action === "abort")) return json({detail:"Nguồn đã tắt hoặc quyền lưu trữ đã bị thu hồi. Phiên tải lên bị khóa."},403);
         const video = this.rows("SELECT source_id,message_id FROM video_catalog_items WHERE source_id=? AND message_id=?",job.source_id,job.message_id)[0];
-        if (!video) return json({detail:"Video không còn trong danh mục."},404);
+        if (!video && !(request.method === "DELETE" && action === "abort")) return json({detail:"Video không còn trong danh mục."},404);
         if (request.method === "GET" && !action) {
           let parts:any[]=[];try{parts=JSON.parse(job.parts_json||"[]")}catch{}
           return json({id:job.id,source_id:job.source_id,message_id:job.message_id,filename:job.filename,content_type:job.content_type,size_bytes:job.size_bytes,part_size:job.part_size||10485760,part_count:Math.ceil(job.size_bytes/(job.part_size||10485760)),status:job.status,progress:job.progress,parts});
