@@ -132,6 +132,7 @@ export class HubDatabase {
       }
       const botMatch = path.match(/^\/v1\/bots\/(\d+)$/);
       if (botMatch && request.method === "PATCH") {
+        if (!["admin", "operator"].includes(role)) return json({ detail: "Forbidden" }, 403);
         this.state.storage.sql.exec("UPDATE bots SET enabled=1-enabled WHERE id=?", Number(botMatch[1]));
         return json({ ok: true });
       }
@@ -140,7 +141,10 @@ export class HubDatabase {
         return json({ ok: true });
       }
 
-      if (path === "/v1/users") return json(this.rows("SELECT * FROM users ORDER BY id DESC LIMIT 500"));
+      if (path === "/v1/users") {
+        if (!["admin", "operator", "viewer"].includes(role)) return json({ detail: "Forbidden" }, 403);
+        return json(this.rows("SELECT * FROM users ORDER BY id DESC LIMIT 500"));
+      }
       if (path === "/v1/campaigns" && request.method === "GET") return json(this.rows("SELECT * FROM campaigns ORDER BY id DESC"));
       if (path === "/v1/campaigns" && request.method === "POST") {
         if (!["admin", "operator"].includes(role)) return json({ detail: "Forbidden" }, 403);
@@ -158,6 +162,7 @@ export class HubDatabase {
       }
       const cancel = path.match(/^\/v1\/campaigns\/(\d+)\/cancel$/);
       if (cancel && request.method === "POST") {
+        if (!["admin", "operator"].includes(role)) return json({ detail: "Forbidden" }, 403);
         this.state.storage.sql.exec("UPDATE campaigns SET status='cancelled' WHERE id=?", Number(cancel[1]));
         return json({ ok: true });
       }
