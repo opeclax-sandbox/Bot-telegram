@@ -26,14 +26,14 @@ npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
 
 ## Provision the first real admin
 
-After deployment and setting the secrets, call:
+Add the four runtime values as GitHub Actions secrets named `JWT_SECRET`, `BOT_ENCRYPTION_KEY`, `BOOTSTRAP_KEY`, and `TELEGRAM_WEBHOOK_SECRET`. Use independent random values; never reuse the Telegram bot token or account password. The workflow installs these as Worker secrets before deploying. After the first successful deployment, call:
 ```sh
 curl -X POST https://hub.ocodejs.studio/setup/admin \
   -H "content-type: application/json" \
   -H "x-bootstrap-key: YOUR_BOOTSTRAP_KEY" \
   --data '{"username":"admin","password":"USE_A_NEW_PASSWORD_AT_LEAST_12_CHARS"}'
 ```
-The endpoint can create or rotate the named admin. Never commit credentials or tokens.
+This is a one-time bootstrap: it refuses to run after the first admin has been created. Never commit credentials or tokens.
 
 ## Telegram webhook
 
