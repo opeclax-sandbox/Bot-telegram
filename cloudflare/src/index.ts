@@ -228,7 +228,7 @@ export class HubDatabase {
         this.rows("INSERT INTO audit(action,detail) VALUES('chat.connected',?)", String(chat.id));
         return json({ ...saved, bot_name: this.rows("SELECT name FROM bots WHERE id=?", bot.id)[0].name }, 201);
       }
-      const chatSendMatch = path.match(/^\\/v1\\/chats\\/(\\d+)\\/send$/);
+      const chatSendMatch = path.match(/^\/v1\/chats\/(\d+)\/send$/);
       if (chatSendMatch && request.method === "POST") {
         if (!["admin", "operator"].includes(role)) return json({ detail: "Forbidden" }, 403);
         const chatId = Number(chatSendMatch[1]);
