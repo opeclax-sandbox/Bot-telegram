@@ -72,6 +72,14 @@ services:
     depends_on:
       api: {condition: service_healthy}
     restart: unless-stopped
+  backup-media:
+    image: alpine:3.20
+    profiles: ["backup"]
+    volumes:
+      - media_data:/data:ro
+      - ./backups:/backup
+    entrypoint: ["tar"]
+    command: ["-czf", "/backup/media-manual.tar.gz", "-C", "/data", "."]
   caddy:
     image: caddy:2-alpine
     profiles: ["https"]
