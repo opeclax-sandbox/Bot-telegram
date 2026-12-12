@@ -32,7 +32,7 @@ def _rate_limit(key: str, limit: int, window: int) -> None:
         raise HTTPException(503, "Dịch vụ bảo mật tạm thời không khả dụng. Vui lòng thử lại.")
 
 def enforce_login_limits(request: Request, username: str) -> None:
-    ip = request.client.host if request.client else "unknown"
+    ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
     ip_digest = hashlib.sha256(ip.encode()).hexdigest()
     user_digest = hashlib.sha256(username.strip().lower().encode()).hexdigest()
     window = settings.auth_login_window_seconds
