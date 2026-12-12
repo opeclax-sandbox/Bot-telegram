@@ -99,7 +99,7 @@ export class HubDatabase {
         "CREATE TABLE IF NOT EXISTS ai_workflows(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, trigger_type TEXT NOT NULL, instruction TEXT NOT NULL, status TEXT DEFAULT 'draft', created_by TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS ai_workflow_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, workflow_id INTEGER NOT NULL, input_json TEXT, output_text TEXT, status TEXT NOT NULL, error TEXT, created_by TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS mtproto_account(id INTEGER PRIMARY KEY CHECK(id=1), phone TEXT, session_enc TEXT, pending_phone TEXT, pending_hash_enc TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)",
-        "CREATE TABLE IF NOT EXISTS video_sources(source_id TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS video_sources(source_id TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP, rights_verified INTEGER DEFAULT 0, rights_note TEXT, rights_updated_at TEXT, rights_updated_by TEXT)",
         "CREATE TABLE IF NOT EXISTS video_catalog_items(source_id TEXT NOT NULL,message_id TEXT NOT NULL,source_name TEXT,title TEXT,date TEXT,duration_seconds INTEGER,size_bytes INTEGER,telegram_url TEXT,playback_url TEXT,rights_verified INTEGER DEFAULT 0,PRIMARY KEY(source_id,message_id))",
         "CREATE TABLE IF NOT EXISTS developer_api_keys(id TEXT PRIMARY KEY,name TEXT NOT NULL,key_hash TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP,last_used_at TEXT,revoked INTEGER DEFAULT 0)",
         "CREATE TABLE IF NOT EXISTS video_source_cursors(source_id TEXT PRIMARY KEY,next_offset_id INTEGER,has_more INTEGER DEFAULT 0,scanned_messages INTEGER DEFAULT 0,accessible INTEGER DEFAULT 1,error TEXT,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)",
@@ -109,6 +109,10 @@ export class HubDatabase {
       try { sql.exec("ALTER TABLE campaigns ADD COLUMN media_id TEXT"); } catch {}
       try { sql.exec("ALTER TABLE video_catalog_items ADD COLUMN playback_url TEXT"); } catch {}
       try { sql.exec("ALTER TABLE video_catalog_items ADD COLUMN rights_verified INTEGER DEFAULT 0"); } catch {}
+      try { sql.exec("ALTER TABLE video_sources ADD COLUMN rights_verified INTEGER DEFAULT 0"); } catch {}
+      try { sql.exec("ALTER TABLE video_sources ADD COLUMN rights_note TEXT"); } catch {}
+      try { sql.exec("ALTER TABLE video_sources ADD COLUMN rights_updated_at TEXT"); } catch {}
+      try { sql.exec("ALTER TABLE video_sources ADD COLUMN rights_updated_by TEXT"); } catch {}
     });
   }
   rows(sql: string, ...args: any[]) {
@@ -434,7 +438,20 @@ export class HubDatabase {
       if (path === "/v1/video-sources" && request.method === "GET") {
         const defaults = [{"name":"HC.Clip Messages","id":"-1001075710773311"},{"name":"HC.Clip Chat","id":"-1006015662083"},{"name":"HC Clip","id":"-1005614146810"},{"name":"HC.Clip","id":"-1005710773311"},{"name":"Video","id":"-1006061968652"},{"name":"51吃瓜官方2群-51短剧交流群","id":"-1003355917427"},{"name":"51吃瓜官方活动群","id":"-1003299386824"},{"name":"51吃瓜每日大赛交流群","id":"-1002801360893"},{"name":"问题反馈群","id":"-1004484122760"},{"name":"51吃瓜官方频道","id":"-1003739145235"},{"name":"JAV Movie","id":"-1003194524250"}];
         for (const source of defaults) this.state.storage.sql.exec("INSERT OR IGNORE INTO video_sources(source_id,name,enabled) VALUES(?,?,1)", source.id, source.name);
-        return json(this.rows("SELECT source_id AS id,name,enabled FROM video_sources ORDER BY name"));
+        return json(this.rows("SELECT source_id AS id,name,enabled,rights_verified,rights_note,rights_updated_at,rights_updated_by FROM video_sources ORDER BY name"));
+      }
+      const sourceRightsMatch = path.match(/^\/v1\/video-sources\/([^/]+)\/rights$/);
+      if (sourceRightsMatch && request.method === "PATCH") {
+        if (role !== "admin") return json({ detail: "Chỉ admin mới được xác nhận quyền lưu trữ video." }, 403);
+        const sourceId = decodeURIComponent(sourceRightsMatch[1]);
+        const body = await request.json() as any;
+        if (typeof body.rights_confirmed !== "boolean") return json({ detail: "rights_confirmed phải là boolean." }, 400);
+        const source = this.rows("SELECT source_id FROM video_sources WHERE source_id=?", sourceId)[0];
+        if (!source) return json({ detail: "Không tìm thấy nguồn video." }, 404);
+        const note = String(body.rights_note || "").trim().slice(0, 500);
+        this.state.storage.sql.exec("UPDATE video_sources SET rights_verified=?,rights_note=?,rights_updated_at=CURRENT_TIMESTAMP,rights_updated_by=? WHERE source_id=?", body.rights_confirmed ? 1 : 0, body.rights_confirmed ? (note || "Admin xác nhận quyền lưu trữ; cần lưu hồ sơ cấp phép bên ngoài.") : null, body.rights_confirmed ? String(claims.sub || "admin") : null, sourceId);
+        this.rows("INSERT INTO audit(action,detail) VALUES(?,?)", body.rights_confirmed ? "video.source_rights_approved" : "video.source_rights_revoked", JSON.stringify({ source_id: sourceId, admin: claims.sub, note: note || null }));
+        return json(this.rows("SELECT source_id AS id,name,enabled,rights_verified,rights_note,rights_updated_at,rights_updated_by FROM video_sources WHERE source_id=?", sourceId)[0]);
       }
       if (path.startsWith("/v1/video-sources/") && request.method === "PATCH") {
         if (![ "admin", "operator" ].includes(role)) return json({ detail: "Forbidden" }, 403);
