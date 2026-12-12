@@ -253,13 +253,13 @@ await req('/v1/media',{method:'POST',body:d})})}}/>
 {page==='admins'&&<>
 <section className="panel">
 <h3>Tạo tài khoản quản trị</h3>
+<p>Tạo tài khoản nội bộ. Mật khẩu phải có ít nhất 8 ký tự.</p>
 <form onSubmit={e=>{e.preventDefault();
-act(async()=>{await req('/v1/admins',{method:'POST',body:JSON.stringify({...adminForm,recovery_email:adminForm.recovery_email||null})});
+act(async()=>{await req('/v1/admins',{method:'POST',body:JSON.stringify({username:adminForm.username,password:adminForm.password,role:adminForm.role})});
 setAdminForm({username:'',password:'',role:'operator',recovery_email:''});
 await loadAdmins()})}}>
 <input placeholder="Tên đăng nhập" value={adminForm.username} onChange={e=>setAdminForm({...adminForm,username:e.target.value})} required/>
 <input type="password" minLength="8" placeholder="Mật khẩu tối thiểu 8 ký tự" value={adminForm.password} onChange={e=>setAdminForm({...adminForm,password:e.target.value})} required/>
-<input type="email" placeholder="Email khôi phục tài khoản" value={adminForm.recovery_email} onChange={e=>setAdminForm({...adminForm,recovery_email:e.target.value})}/>
 <select value={adminForm.role} onChange={e=>setAdminForm({...adminForm,role:e.target.value})}>
 <option value="operator">Operator</option>
 <option value="viewer">Viewer</option>
@@ -269,52 +269,15 @@ await loadAdmins()})}}>
 </form>
 </section>
 <section className="panel">
-<h3>Xác thực hai lớp (2FA)</h3>
-<p>Trạng thái: {twofaStatus?.enabled?'Đang bật':'Chưa bật'} · Mã dự phòng còn lại: {twofaStatus?.backup_codes_remaining??'—'}</p>
-<button onClick={()=>act(async()=>{let x=await req('/v1/auth/2fa/setup',{method:'POST'});
-setTwofa({...twofa,secret:x.secret,uri:x.otpauth_url})})}>Tạo khóa 2FA</button>{twofa.secret&&<>
-<p>Nhập thủ công trong Authenticator: <b>{twofa.secret}</b>
-</p>
-<small>{twofa.uri}</small>
-<input placeholder="Mã 6 số" value={twofa.code} onChange={e=>setTwofa({...twofa,code:e.target.value})}/>
-<button onClick={()=>act(async()=>{let result=await req('/v1/auth/2fa/enable',{method:'POST',body:JSON.stringify({code:twofa.code})});
-setBackupCodes(result.backup_codes||[]);
-setTwofaStatus({enabled:true,backup_codes_remaining:(result.backup_codes||[]).length});
-setTwofa({secret:'',uri:'',code:''})})}>Xác nhận và bật 2FA</button>
-</>}{backupCodes.length>0&&<div className="notice">
-<h4>Mã dự phòng 2FA — chỉ hiển thị lần này</h4>
-<p>Lưu các mã này ở nơi an toàn. Mỗi mã chỉ sử dụng được một lần.</p>
-<pre>{backupCodes.join('\n')}</pre>
-<button onClick={()=>setBackupCodes([])}>Đã lưu, ẩn mã</button>
-</div>}<input inputMode="numeric" placeholder="Mã Authenticator hiện tại để tạo lại" value={backupCodeOtp} onChange={e=>setBackupCodeOtp(e.target.value)}/>
-<button onClick={()=>act(async()=>{let result=await req('/v1/auth/2fa/backup-codes/regenerate',{method:'POST',body:JSON.stringify({code:backupCodeOtp})});
-setBackupCodes(result.backup_codes);
-setTwofaStatus({enabled:true,backup_codes_remaining:result.backup_codes.length});
-setBackupCodeOtp('')})}>Tạo lại mã dự phòng</button>
-</section>
-<section className="panel">
-<h3>Email khôi phục của tài khoản hiện tại</h3>
-<p>Trạng thái: {recoveryStatus?.verified?'Đã xác minh':'Chưa xác minh'}{recoveryStatus?.email?' · '+recoveryStatus.email:''}{recoveryStatus?.pending_email?' · Đang chờ xác minh '+recoveryStatus.pending_email:''}</p>
-<form onSubmit={e=>{e.preventDefault();
-act(async()=>{let j=await req('/v1/auth/recovery-email/request',{method:'POST',body:JSON.stringify({email:recoveryEmail})});
-setVerifyMessage(j.message);
-setRecoveryStatus({...(recoveryStatus||{}),verified:false,pending_email:recoveryEmail});
-setRecoveryEmail('')})}}>
-<input type="email" placeholder="Email để nhận liên kết xác minh" value={recoveryEmail} onChange={e=>setRecoveryEmail(e.target.value)} required/>
-<button>Gửi liên kết xác minh</button>
-</form>
-</section>
+<h3>Danh sách tài khoản</h3>
+<p>Hiện backend chỉ hỗ trợ xem và tạo tài khoản. Chỉnh sửa vai trò, khóa tài khoản, 2FA và email khôi phục chưa được bật.</p>
 <Rows rows={admins} render={x=>
 <>
 <b>{x.username}</b>
-<select value={x.role} onChange={e=>act(async()=>{await req('/v1/admins/'+x.id+'/role?role='+e.target.value,{method:'PATCH'});
-await loadAdmins()})}>
-<option value="admin">Admin</option>
-<option value="operator">Operator</option>
-<option value="viewer">Viewer</option>
-</select>
-<em>{x.totp_enabled?'2FA bật':'2FA tắt'}</em>{x.enabled&&<button onClick={()=>act(async()=>{await req('/v1/admins/'+x.id+'/disable',{method:'PATCH'});
-await loadAdmins()})}>Vô hiệu hóa</button>}</>}/>
+<span>Vai trò: {x.role}</span>
+<em>{x.enabled?'Đang hoạt động':'Đã vô hiệu hóa'}</em>
+</>}/>
+</section>
 </>}<footer>Telegram Hub · API v1 · Đăng nhập: {currentAdmin?.username||'Quản trị viên'}</footer>
 </main>
 </div>}
