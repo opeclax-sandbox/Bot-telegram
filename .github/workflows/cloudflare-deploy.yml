@@ -71,3 +71,7 @@ jobs:
           printf '%s' "$BOT_ENCRYPTION_KEY" | npx wrangler secret put BOT_ENCRYPTION_KEY
           printf '%s' "$BOOTSTRAP_KEY" | npx wrangler secret put BOOTSTRAP_KEY
           printf '%s' "$TELEGRAM_WEBHOOK_SECRET" | npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
+          if [ -n "$MTPROTO_BRIDGE_URL" ] && [ -n "$MTPROTO_BRIDGE_TOKEN" ]; then
+            printf '%s' "$MTPROTO_BRIDGE_URL" | npx wrangler secret put MTPROTO_BRIDGE_URL
+            printf '%s' "$MTPROTO_BRIDGE_TOKEN" | npx wrangler secret put MTPROTO_BRIDGE_TOKEN
+          fi
