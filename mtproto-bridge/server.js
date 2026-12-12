@@ -1,0 +1,157 @@
+import express from "express";
+import crypto from "node:crypto";
+import { TelegramClient, Api } from "telegram";
+import { StringSession } from "telegram/sessions";
+import { errors } from "telegram";
+
+const app = express();
+app.disable("x-powered-by");
+app.use(express.json({ limit: "64kb" }));
+const { TELEGRAM_API_ID, TELEGRAM_API_HASH, TELEGRAM_BRIDGE_TOKEN, TELEGRAM_SESSION_KEY } = process.env;
+const apiId = Number(TELEGRAM_API_ID);
+const sessionStoreUrl = process.env.SESSION_STORE_URL;
+if (!apiId || !TELEGRAM_API_HASH || !TELEGRAM_BRIDGE_TOKEN || !TELEGRAM_SESSION_KEY || !sessionStoreUrl) {
+  throw new Error("Missing Telegram API credentials, bridge token, session encryption key or SESSION_STORE_URL");
+}
+const key = crypto.createHash("sha256").update(TELEGRAM_SESSION_KEY).digest();
+let client;
+let phone = "";
+let phoneCodeHash = "";
+let authorized = false;
+
+function seal(value) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(value), "utf8"), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64");
+}
+function unseal(value) {
+  const data = Buffer.from(value, "base64");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, data.subarray(0, 12));
+  decipher.setAuthTag(data.subarray(12, 28));
+  return JSON.parse(Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString("utf8"));
+}
+async function sessionStore(method, value) {
+  const response = await fetch(sessionStoreUrl, {
+    method,
+    headers: { "x-bridge-token": TELEGRAM_BRIDGE_TOKEN, "content-type": "application/json" },
+    ...(method === "PUT" ? { body: JSON.stringify({ value }) } : {}),
+    signal: AbortSignal.timeout(15000),
+    cache: "no-store"
+  });
+  if (!response.ok) throw new Error("Persistent Telegram session store failed (" + response.status + ")");
+  return method === "GET" ? response.json() : null;
+}
+async function persist() {
+  await sessionStore("PUT", seal({ session: client?.session?.save() || "", phone, phoneCodeHash }));
+}
+async function createClient(session = "") {
+  const c = new TelegramClient(new StringSession(session), apiId, TELEGRAM_API_HASH, { connectionRetries: 5, useWSS: false });
+  await c.connect();
+  return c;
+}
+async function ensureClient() {
+  if (client) return client;
+  const stored = await sessionStore("GET");
+  if (stored?.value) {
+    const saved = unseal(stored.value);
+    phone = saved.phone || "";
+    phoneCodeHash = saved.phoneCodeHash || "";
+    client = await createClient(saved.session || "");
+    authorized = await client.checkAuthorization();
+  } else {
+    client = await createClient("");
+    authorized = false;
+  }
+  return client;
+}
+function requireBridge(req, res, next) {
+  const supplied = Buffer.from(String(req.header("x-bridge-token") || ""));
+  const expected = Buffer.from(TELEGRAM_BRIDGE_TOKEN);
+  if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) return res.status(401).json({ detail: "Unauthorized bridge caller" });
+  next();
+}
+app.get("/health", (_req, res) => res.json({ status: "ok", service: "telegram-mtproto-bridge" }));
+app.use("/v1/mtproto", requireBridge);
+
+app.get("/v1/mtproto/status", async (_req, res) => {
+  try {
+    await ensureClient();
+    const me = authorized ? await client.getMe() : null;
+    const dialogs = authorized ? await client.getDialogs({ limit: 30 }) : [];
+    res.json({ authorized, phone: me?.phone || phone || null, chats: dialogs.map(d => ({ id: String(d.id), title: d.title || d.name || "Telegram chat", type: d.isChannel ? "channel" : d.isGroup ? "group" : "private" })) });
+  } catch (e) { res.status(502).json({ detail: e.message }); }
+});
+app.post("/v1/mtproto/auth/start", async (req, res) => {
+  try {
+    phone = String(req.body.phone || "").trim();
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) return res.status(400).json({ detail: "Nhập số điện thoại quốc tế có mã quốc gia." });
+    if (client) await client.disconnect();
+    client = await createClient("");
+    const sent = await client.sendCode({ apiId, apiHash: TELEGRAM_API_HASH }, phone);
+    phoneCodeHash = sent.phoneCodeHash;
+    authorized = false;
+    await persist();
+    res.json({ ok: true, deliveryType: sent.isCodeViaApp ? "app" : "telegram-selected", message: "Telegram đã gửi mã xác minh đến phương thức do Telegram lựa chọn." });
+  } catch (e) { res.status(400).json({ detail: e.message }); }
+});
+app.post("/v1/mtproto/auth/verify", async (req, res) => {
+  try {
+    await ensureClient();
+    if (!client || !phoneCodeHash) return res.status(409).json({ detail: "Hãy yêu cầu mã xác minh trước." });
+    await client.signIn({ phoneNumber: phone, phoneCodeHash, phoneCode: String(req.body.code || "").trim() });
+    authorized = true;
+    await persist();
+    res.json({ ok: true, authorized: true });
+  } catch (e) {
+    if (e instanceof errors.SessionPasswordNeededError || e.errorMessage === "SESSION_PASSWORD_NEEDED") { await persist(); return res.json({ ok: true, passwordRequired: true }); }
+    res.status(400).json({ detail: e.message });
+  }
+});
+app.post("/v1/mtproto/auth/password", async (req, res) => {
+  try {
+    await ensureClient();
+    if (!client) return res.status(409).json({ detail: "Phiên đăng nhập chưa được khởi tạo." });
+    await client.signInWithPassword({ password: async () => String(req.body.password || "") });
+    authorized = true;
+    await persist();
+    res.json({ ok: true, authorized: true });
+  } catch (e) { res.status(400).json({ detail: e.message }); }
+});
+app.post("/v1/mtproto/auth/logout", async (_req, res) => {
+  try {
+    if (client && authorized) await client.logOut();
+    client = await createClient("");
+    authorized = false; phone = ""; phoneCodeHash = "";
+    await sessionStore("DELETE");
+    res.json({ ok: true });
+  } catch (e) { res.status(502).json({ detail: e.message }); }
+});
+app.post("/v1/mtproto/chats", async (req, res) => {
+  try {
+    await ensureClient();
+    if (!authorized) return res.status(401).json({ detail: "Telegram account is not authorized." });
+    const title = String(req.body.title || "").trim();
+    const about = String(req.body.about || "").trim();
+    const kind = req.body.kind === "channel" ? "channel" : "group";
+    if (!title || title.length > 128 || about.length > 255) return res.status(400).json({ detail: "Tên hoặc mô tả không hợp lệ." });
+    const result = await client.invoke(new Api.channels.CreateChannel({ title, about, broadcast: kind === "channel", megagroup: kind === "group" }));
+    const chat = result.chats?.[0];
+    await persist();
+    res.json({ ok: true, chat: { id: String(chat?.id || ""), title: chat?.title || title, type: kind } });
+  } catch (e) { res.status(502).json({ detail: e.message }); }
+});
+app.post("/v1/mtproto/messages", async (req, res) => {
+  try {
+    await ensureClient();
+    if (!authorized) return res.status(401).json({ detail: "Telegram account is not authorized." });
+    const peer = String(req.body.chat_id || "");
+    const message = String(req.body.message || "");
+    if (!peer || !message || message.length > 4096) return res.status(400).json({ detail: "Chat ID và nội dung hợp lệ là bắt buộc." });
+    const sent = await client.sendMessage(peer, { message });
+    res.json({ ok: true, message_id: sent.id });
+  } catch (e) { res.status(502).json({ detail: e.message }); }
+});
+app.use((err, _req, res, _next) => res.status(400).json({ detail: err.message || "Invalid request" }));
+const port = Number(process.env.PORT || 8788);
+app.listen(port, "0.0.0.0", () => console.log("Telegram MTProto Bridge listening on " + port));

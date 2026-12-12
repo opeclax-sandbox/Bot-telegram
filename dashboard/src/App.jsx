@@ -1,10 +1,20 @@
 import React,{useEffect,useState}from'react';
+import {LayoutDashboard, Bot, Users, Send, Images, ClipboardList, Shield, LogOut, X, RefreshCw, Menu, Activity, Plus, ArrowUpRight, UserRound, KeyRound, MessageSquare, Radio, Workflow, Link2} from 'lucide-react';
 const API=import.meta.env.VITE_API_URL||'';
 export default function App(){const[token,setToken]=useState(localStorage.getItem('hub_token')||'');
 const[page,setPage]=useState('dashboard');
+const[menuOpen,setMenuOpen]=useState(false);
+const[authTabRecover,setAuthTabRecover]=useState(!!new URLSearchParams(window.location.hash.slice(1)).get('reset_token'));
 const[data,setData]=useState({});
 const[err,setErr]=useState('');
+const[loading,setLoading]=useState(false);
+const[health,setHealth]=useState('checking');
+const[currentAdmin,setCurrentAdmin]=useState(null);
+const[lastUpdated,setLastUpdated]=useState(null);
 const[login,setLogin]=useState({username:'admin',password:''});
+const[passwordForm,setPasswordForm]=useState({current_password:'',new_password:'',confirm_password:''});
+const[passwordMessage,setPasswordMessage]=useState('');
+const[passwordBusy,setPasswordBusy]=useState(false);
 const[otp,setOtp]=useState('');
 const[recovery,setRecovery]=useState('');
 const[resetToken,setResetToken]=useState(new URLSearchParams(window.location.hash.slice(1)).get('reset_token')||'');
@@ -22,6 +32,15 @@ const[twofa,setTwofa]=useState({secret:'',uri:'',code:''});
 const[schedule,setSchedule]=useState('');
 const[mediaId,setMediaId]=useState('');
 const[bot,setBot]=useState({name:'',token:''});
+const[chatForm,setChatForm]=useState({bot_id:'',chat_id:'1006015662083'});
+const[mtprotoForm,setMtprotoForm]=useState({phone:'',code:'',password:'',title:'',about:'',kind:'group'});
+const[mtprotoPhase,setMtprotoPhase]=useState('phone');
+const[mtprotoStatus,setMtprotoStatus]=useState({authorized:false,chats:[]});
+const[mtprotoMessage,setMtprotoMessage]=useState('');
+const[mtprotoBusy,setMtprotoBusy]=useState(false);
+const[workflowForm,setWorkflowForm]=useState({name:'',trigger:'new_subscriber',instruction:''});
+const[workflowOutput,setWorkflowOutput]=useState({});
+const[workflows,setWorkflows]=useState([]);
 const[c,setC]=useState({bot_id:'',title:'',message:''});
 async function req(path,opts={}){let h={...(opts.body instanceof FormData?{}:{'Content-Type':'application/json'}),...(token?{Authorization:'Bearer '+token}:{})};
 let r=await fetch(API+path,{...opts,headers:h});
@@ -39,13 +58,20 @@ document.body.appendChild(a);
 a.click();
 a.remove();
 URL.revokeObjectURL(url)}catch(e){setErr(e.message)}}async function loadAdmins(){try{setAdmins(await req('/v1/admins'))}catch(e){setErr(e.message)}}async function load(){if(!token)return;
-try{let keys=['dashboard','bots','users','campaigns','media','audit'];
-let vals=await Promise.all(keys.map(k=>req('/v1/'+k)));
-setData(Object.fromEntries(keys.map((k,i)=>[k,vals[i]])));
-setErr('')}catch(e){setErr(e.message)}}useEffect(()=>{load()},[token]);
-useEffect(()=>{if(token&&page==='admins'){loadAdmins();
-req('/v1/auth/recovery-email/status').then(setRecoveryStatus).catch(e=>setErr(e.message));
-req('/v1/auth/2fa/status').then(setTwofaStatus).catch(e=>setErr(e.message))}},[token,page]);
+setLoading(true);
+const keys=['dashboard','bots','users','campaigns','media','audit','chats','workflows'];
+try{
+const results=await Promise.allSettled(keys.map(k=>req('/v1/'+k)));
+const next={...data};const failed=[];
+results.forEach((result,i)=>{if(result.status==='fulfilled')next[keys[i]]=result.value;else failed.push(keys[i])});
+setData(next);setLastUpdated(new Date());
+setErr(failed.length?'Không tải được: '+failed.join(', ')+'. Hãy thử làm mới.':'');
+}catch(e){setErr(e.message)}finally{setLoading(false)}}
+async function checkHealth(){try{let r=await fetch(API+'/health');if(!r.ok)throw Error('API không phản hồi');let j=await r.json();setHealth(j.status==='ok'?'online':'offline')}catch(e){setHealth('offline')}}
+async function loadCurrentAdmin(){if(!token)return;try{setCurrentAdmin(await req('/v1/auth/me'))}catch{setCurrentAdmin(null)}}
+useEffect(()=>{load();checkHealth();loadCurrentAdmin()},[token]);
+useEffect(()=>{if(token&&page==='chats')runMtproto('status')},[token,page]);
+useEffect(()=>{if(token&&page==='admins')loadAdmins()},[token,page]);
 async function signin(e){e.preventDefault();
 try{let j=await req('/v1/auth/login',{method:'POST',body:JSON.stringify({...login,otp_code:otp||null})});
 localStorage.setItem('hub_token',j.access_token);
@@ -62,64 +88,124 @@ setResetToken('');
 setResetPassword('');
 window.history.replaceState({},'',window.location.pathname)}catch(e){setErr(e.message)}}async function act(fn){try{await fn();
 await load()}catch(e){setErr(e.message)}}
+async function runMtproto(path,body={}){
+ setMtprotoBusy(true);setMtprotoMessage('');
+ try{
+  const method=path==='status'?'GET':'POST';
+  const result=await req('/v1/mtproto/'+path,{method,...(method==='GET'?{}:{body:JSON.stringify(body)})});
+  if(path==='status'){setMtprotoStatus(result);setMtprotoPhase(result.authorized?'authorized':'phone');}
+  if(path==='auth/start'){setMtprotoPhase('code');setMtprotoMessage('Telegram đã gửi mã xác minh.');}
+  if(path==='auth/verify'){if(result.passwordRequired){setMtprotoPhase('password');setMtprotoMessage('Tài khoản yêu cầu mật khẩu xác minh 2 bước.');}else if(result.authorized){setMtprotoPhase('authorized');setMtprotoMessage('Đăng nhập Telegram thành công.');const status=await req('/v1/mtproto/status');setMtprotoStatus(status);}}
+  if(path==='auth/password'){setMtprotoPhase('authorized');setMtprotoMessage('Xác minh 2 bước thành công.');const status=await req('/v1/mtproto/status');setMtprotoStatus(status);}
+  if(path==='auth/logout'){setMtprotoPhase('phone');setMtprotoStatus({authorized:false,chats:[]});setMtprotoForm({...mtprotoForm,code:'',password:''});setMtprotoMessage('Đã đăng xuất phiên Telegram.');}
+  if(path==='chats'){setMtprotoStatus(old=>({...old,chats:[result.chat,...(old.chats||[])]}));setMtprotoForm({...mtprotoForm,title:'',about:''});setMtprotoMessage('Đã tạo '+(result.chat?.type==='channel'?'Channel':'Group')+' bằng MTProto.');}
+ }catch(e){setMtprotoMessage(e.message||'MTProto request failed.');}
+ finally{setMtprotoBusy(false);}
+}
 if(!token)return <main className="login">
-<form onSubmit={signin}>
+<section className="login-brand">
+<small>CONTROL CENTER</small>
 <h1>Telegram Hub</h1>
-<p>Đăng nhập quản trị</p>{err&&<p className="error">{err}</p>}<input placeholder="Tài khoản" value={login.username} onChange={e=>setLogin({...login,username:e.target.value})}/>
-<input type="password" placeholder="Mật khẩu" value={login.password} onChange={e=>setLogin({...login,password:e.target.value})}/>
-<input inputMode="numeric" placeholder="Mã Authenticator hoặc mã dự phòng 2FA" value={otp} onChange={e=>setOtp(e.target.value)}/>
+<p>Quản trị bot và hệ thống Telegram tập trung.</p>
+</section>
+<nav className="auth-tabs" aria-label="Tài khoản">
+<button type="button" className={!resetToken&&!authTabRecover?'active':''} onClick={()=>{setAuthTabRecover(false);setErr('')}}>Đăng nhập</button>
+<button type="button" className={authTabRecover||resetToken?'active':''} onClick={()=>{setAuthTabRecover(true);setErr('')}}>Lấy lại mật khẩu</button>
+</nav>
+{err&&<p className="error">{err}</p>}
+{resetToken?<section className="auth-card">
+<div className="auth-icon">!</div>
+<h2>Khôi phục mật khẩu chưa khả dụng</h2>
+<p>Luồng gửi email và xác nhận liên kết đặt lại mật khẩu chưa được triển khai ở backend. Không nhập mật khẩu mới tại màn hình này.</p>
+<button type="button" onClick={()=>{setResetToken('');setAuthTabRecover(false);window.history.replaceState({},'',window.location.pathname)}}>Quay lại đăng nhập</button>
+</section>:authTabRecover?<section className="auth-card">
+<div className="auth-icon">!</div>
+<h2>Khôi phục mật khẩu</h2>
+<p>Chức năng gửi email khôi phục chưa được cấu hình. Để tránh tạo cảm giác đã gửi email thành công, thao tác này hiện tạm khóa.</p>
+<button type="button" className="text-action" onClick={()=>setAuthTabRecover(false)}>← Quay lại đăng nhập</button>
+</section>:<section className="auth-card">
+<div className="auth-icon">◈</div>
+<h2>Đăng nhập quản trị</h2>
+<p>Đăng nhập để quản lý bot, người dùng và chiến dịch.</p>
+<form onSubmit={signin}>
+<label htmlFor="login-username">Tên đăng nhập</label>
+<input id="login-username" autoComplete="username" placeholder="Tên đăng nhập" value={login.username} onChange={e=>setLogin({...login,username:e.target.value})}/>
+<label htmlFor="login-password">Mật khẩu</label>
+<input id="login-password" type="password" autoComplete="current-password" placeholder="Mật khẩu" value={login.password} onChange={e=>setLogin({...login,password:e.target.value})}/>
 <button>Đăng nhập</button>
-<small>Thiết lập ADMIN_PASSWORD trong .env trước khi chạy.</small>
 </form>
-<section className="panel">
-<h3>Khôi phục mật khẩu</h3>{resetToken?<form onSubmit={confirmPasswordReset}>
-<input type="password" minLength="12" placeholder="Mật khẩu mới (tối thiểu 12 ký tự)" value={resetPassword} onChange={e=>setResetPassword(e.target.value)} required/>
-<button>Đặt lại mật khẩu</button>
-</form>:<form onSubmit={requestPasswordReset}>
-<input placeholder="Tên đăng nhập hoặc email khôi phục" value={recovery} onChange={e=>setRecovery(e.target.value)} required/>
-<button>Gửi liên kết khôi phục</button>
-</form>}</section>
+<button type="button" className="text-action" onClick={()=>{setAuthTabRecover(true);setErr('')}}>Quên mật khẩu?</button>
+<small>Tài khoản quản trị được khởi tạo an toàn qua Cloudflare.</small>
+</section>}
 </main>;
-let nav=[['dashboard','Tổng quan'],['bots','Bots'],['users','Người dùng'],['campaigns','Chiến dịch'],['media','Media'],['audit','Nhật ký'],['admins','Quản trị']];
+let nav=[['dashboard','Tổng quan'],['bots','Bots'],['chats','Groups & Channels'],['users','Người dùng'],['campaigns','Chiến dịch'],['media','Media'],['workflows','AI Workflow'],['profile','Hồ sơ cá nhân'],['audit','Nhật ký'],['admins','Quản trị']];
 return <div className="app">
-<aside>
-<h2>◈ Telegram Hub</h2>{nav.map(([id,n])=>
-<button className={page===id?'active':''} onClick={()=>setPage(id)}>{n}</button>)}<button onClick={()=>{localStorage.removeItem('hub_token');
-setToken('')}}>Đăng xuất</button>
+{menuOpen&&<button className="menu-scrim" aria-label="Đóng menu" onClick={()=>setMenuOpen(false)}/>}
+<aside className={menuOpen?'navigation open':'navigation'} aria-label="Menu điều hướng">
+<div className="nav-brand"><span className="brand-mark">◈</span><div><b>Telegram Hub</b><small>CONTROL CENTER</small></div><button className="nav-close" onClick={()=>setMenuOpen(false)} aria-label="Đóng menu"><X size={18}/></button></div>
+<div className="nav-section"><small>WORKSPACE</small>{nav.slice(0,8).map(([id,n])=>
+<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({dashboard:<LayoutDashboard/>,bots:<Bot/>,chats:<MessageSquare/>,users:<Users/>,campaigns:<Send/>,media:<Images/>,workflows:<Workflow/>,profile:<UserRound/>})[id]}</span><span className="nav-label">{n}</span></button>)}</div>
+<div className="nav-section"><small>SYSTEM</small>{nav.slice(8).map(([id,n])=>
+<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{id==='audit'?<ClipboardList/>:<Shield/>}</span><span className="nav-label">{n}</span></button>)}</div>
+<div className="nav-bottom"><span className={'status-dot '+(health==='online'?'is-online':health==='offline'?'is-offline':'is-checking')}/><span>Cloudflare Worker</span><small>{health==='online'?'API ĐANG HOẠT ĐỘNG':health==='offline'?'API KHÔNG KẾT NỐI':'ĐANG KIỂM TRA API'}</small><button onClick={()=>{localStorage.removeItem('hub_token');setToken('');setMenuOpen(false)}}><LogOut size={15}/> Đăng xuất</button></div>
 </aside>
 <main>
-<header>
-<div>
-<small>CONTROL CENTER</small>
-<h1>{nav.find(x=>x[0]===page)?.[1]}</h1>
-</div>
-<button onClick={load}>↻</button>
+<header className="topbar">
+<button className="menu-toggle" onClick={()=>setMenuOpen(true)} aria-label="Mở menu"><Menu size={19}/></button>
+<div className="topbar-title"><small>TELEGRAM HUB / WORKSPACE</small><h1>{nav.find(x=>x[0]===page)?.[1]}</h1></div>
+<div className="refresh-wrap"><button className={'refresh-button '+(loading?'is-loading':'')} onClick={()=>{load();checkHealth()}} aria-label="Làm mới" disabled={loading}><RefreshCw size={17}/></button><small>{lastUpdated?'Cập nhật '+lastUpdated.toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'}):'Chưa cập nhật'}</small></div>
 </header>{err&&<p className="error">{err}</p>}{verifyToken&&<section className="panel">
 <h3>Xác minh email khôi phục</h3>
 <p>Liên kết xác minh đã được mở. Xác nhận để kích hoạt email khôi phục.</p>
 <button onClick={verifyRecoveryEmail}>Xác minh email</button>
 </section>}{verifyMessage&&<p>{verifyMessage}</p>}
+{page==='profile'&&<>
+<section className="panel profile-card">
+<div className="profile-heading"><span className="profile-avatar"><UserRound size={23}/></span><div><small>ACCOUNT PROFILE</small><h3>Hồ sơ cá nhân</h3><p>Thông tin tài khoản quản trị đang đăng nhập.</p></div></div>
+<div className="profile-fields"><div><span>Tên đăng nhập</span><b>{currentAdmin?.username||'—'}</b></div><div><span>Vai trò</span><b>{currentAdmin?.role||'—'}</b></div><div><span>Trạng thái</span><b className="profile-status">Đang đăng nhập</b></div></div>
+</section>
+<section className="panel"><h3><KeyRound size={17}/> Đổi mật khẩu</h3><p>Mật khẩu mới phải có ít nhất 8 ký tự. Thao tác yêu cầu xác nhận mật khẩu hiện tại.</p>
+<form onSubmit={async e=>{e.preventDefault();setPasswordMessage('');if(passwordForm.new_password!==passwordForm.confirm_password){setPasswordMessage('Mật khẩu xác nhận không khớp.');return;}setPasswordBusy(true);try{const result=await req('/v1/auth/password/change',{method:'POST',body:JSON.stringify({current_password:passwordForm.current_password,new_password:passwordForm.new_password})});setPasswordMessage(result.message||'Đổi mật khẩu thành công.');setPasswordForm({current_password:'',new_password:'',confirm_password:''});}catch(e){setPasswordMessage(e.message)}finally{setPasswordBusy(false)}}}>
+<label>Mật khẩu hiện tại</label><input type="password" autoComplete="current-password" value={passwordForm.current_password} onChange={e=>setPasswordForm({...passwordForm,current_password:e.target.value})} required/>
+<label>Mật khẩu mới</label><input type="password" minLength="8" autoComplete="new-password" value={passwordForm.new_password} onChange={e=>setPasswordForm({...passwordForm,new_password:e.target.value})} required/>
+<label>Xác nhận mật khẩu mới</label><input type="password" minLength="8" autoComplete="new-password" value={passwordForm.confirm_password} onChange={e=>setPasswordForm({...passwordForm,confirm_password:e.target.value})} required/>
+<button type="submit" disabled={passwordBusy}>{passwordBusy?'Đang cập nhật…':'Cập nhật mật khẩu'}</button></form>{passwordMessage&&<p className="profile-message" role="status">{passwordMessage}</p>}</section>
+<section className="panel"><h3>Phiên đăng nhập</h3><p>Phiên hiện tại được xác thực bằng access token. Đăng xuất sẽ xóa token khỏi thiết bị này.</p><button className="profile-logout" onClick={()=>{localStorage.removeItem('hub_token');setToken('');setCurrentAdmin(null)}}><LogOut size={16}/> Đăng xuất</button></section>
+</>}
 {page==='dashboard'&&<>
 <section className="hero">
 <small>TELEGRAM AUTOMATION PLATFORM</small>
-<h2>Quản trị Telegram tập trung.</h2>
+<h2>Quản trị Telegram Hub.</h2>
 <p>Theo dõi bot, subscriber, chiến dịch và media.</p>
 </section>
 <section className="stats">{[['Bots','bots'],['Người dùng','users'],['Chiến dịch','campaigns'],['Media','media']].map(([n,k])=>
-<article>
+<article key={k}>
 <span>{n}</span>
-<b>{data.dashboard?.[k]||0}</b>
+{loading&&!data.dashboard?<div className="stat-skeleton"/>:<b>{data.dashboard?.[k]??0}</b>}
 </article>)}</section>
+{err&&!data.dashboard&&<section className="panel state-panel"><b>Không tải được dữ liệu tổng quan</b><p>{err}</p><button onClick={load}>Thử tải lại</button></section>}
+{!loading&&!err&&data.dashboard&&Number(data.dashboard.bots||0)===0&&<section className="panel empty-start"><small>BẮT ĐẦU SỬ DỤNG</small><h3>Chưa có bot nào được kết nối</h3><p>Kết nối bot Telegram đầu tiên để bắt đầu quản lý người dùng và gửi chiến dịch.</p><button onClick={()=>setPage('bots')}><Plus size={16}/> Thêm bot đầu tiên</button></section>}
+<section className="panel quick-actions"><h3>Truy cập nhanh</h3><button onClick={()=>setPage('bots')}><Bot size={17}/> Thêm bot <ArrowUpRight size={14}/></button><button onClick={()=>setPage('campaigns')}><Send size={17}/> Tạo chiến dịch <ArrowUpRight size={14}/></button><button onClick={()=>setPage('media')}><Images size={17}/> Tải media <ArrowUpRight size={14}/></button></section>
+<section className="panel"><h3>Chiến dịch gần đây</h3>{(data.campaigns||[]).slice(0,3).length?(data.campaigns||[]).slice(0,3).map(x=><div className="recent-row" key={x.id}><b>{x.title}</b><span>{x.status} · Đã gửi {x.sent_count||0} · Lỗi {x.failed_count||0}</span></div>):<p className="muted">Chưa có chiến dịch. Các chiến dịch mới sẽ xuất hiện tại đây.</p>}</section>
 </>}
 {page==='bots'&&<>
 <section className="panel">
-<h3>Thêm bot</h3>
+<h3>Tạo bot mới qua @BotFather</h3>
+<p>1. Mở BotFather trên Telegram và gửi lệnh <code>/newbot</code>.</p>
+<p>2. Đặt tên hiển thị và username kết thúc bằng <code>bot</code>.</p>
+<p>3. Sao chép API token BotFather cấp, quay lại đây để hoàn tất kết nối.</p>
+<a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="button">Mở @BotFather ↗</a>
+<hr/>
+<h3>Kết nối bot vào Telegram Hub</h3>
 <form onSubmit={e=>{e.preventDefault();
-act(async()=>{await req('/v1/bots',{method:'POST',body:JSON.stringify(bot)});
-setBot({name:'',token:''})})}}>
-<input placeholder="Tên bot" value={bot.name} onChange={e=>setBot({...bot,name:e.target.value})} required/>
-<input placeholder="Token từ @BotFather" value={bot.token} onChange={e=>setBot({...bot,token:e.target.value})} required/>
-<button>Thêm bot</button>
+act(async()=>{const created=await req('/v1/bots',{method:'POST',body:JSON.stringify(bot)});
+setBot({name:'',token:''});
+await load();
+return created;})}}>
+<input placeholder="Tên hiển thị của bot" value={bot.name} onChange={e=>setBot({...bot,name:e.target.value})} required/>
+<input type="password" autoComplete="off" placeholder="Dán token API từ @BotFather" value={bot.token} onChange={e=>setBot({...bot,token:e.target.value})} required/>
+<p>Hub sẽ kiểm tra token bằng Telegram getMe, mã hóa token khi lưu và tự đăng ký webhook. Token không được hiển thị lại sau khi lưu.</p>
+<button type="submit">Xác minh và kết nối bot</button>
 </form>
 </section>
 <Rows rows={data.bots} render={x=>
@@ -129,6 +215,71 @@ setBot({name:'',token:''})})}}>
 <button onClick={()=>act(()=>req('/v1/bots/'+x.id,{method:'PATCH'}))}>{x.enabled?'Tắt':'Bật'}</button>
 <button onClick={()=>act(()=>req('/v1/bots/'+x.id,{method:'DELETE'}))}>Xóa</button>
 </>}/>
+</>}
+{page==='chats'&&<>
+<section className="panel">
+<h3><MessageSquare size={17}/> Đăng nhập Telegram cá nhân · MTProto</h3>
+<p>Tài khoản Telegram cá nhân đăng nhập bằng số điện thoại, OTP và 2FA. Tạo Group/Channel thật bằng MTProto, không dùng Bot API.</p>
+{mtprotoPhase==='phone'&&<form onSubmit={e=>{e.preventDefault();runMtproto('auth/start',{phone:mtprotoForm.phone})}}>
+<label>Số điện thoại quốc tế</label><input placeholder="+84901234567" autoComplete="tel" value={mtprotoForm.phone} onChange={e=>setMtprotoForm({...mtprotoForm,phone:e.target.value})} required/>
+<button type="submit" disabled={mtprotoBusy}>Gửi mã OTP</button>
+</form>}
+{mtprotoPhase==='code'&&<form onSubmit={e=>{e.preventDefault();runMtproto('auth/verify',{phone:mtprotoForm.phone,code:mtprotoForm.code})}}>
+<label>Mã OTP Telegram</label><input autoComplete="one-time-code" value={mtprotoForm.code} onChange={e=>setMtprotoForm({...mtprotoForm,code:e.target.value})} required/>
+<button type="submit" disabled={mtprotoBusy}>Xác minh OTP</button>
+</form>}
+{mtprotoPhase==='password'&&<form onSubmit={e=>{e.preventDefault();runMtproto('auth/password',{password:mtprotoForm.password})}}>
+<label>Mật khẩu xác minh 2 bước</label><input type="password" autoComplete="current-password" value={mtprotoForm.password} onChange={e=>setMtprotoForm({...mtprotoForm,password:e.target.value})} required/>
+<button type="submit" disabled={mtprotoBusy}>Xác minh 2FA</button>
+</form>}
+{mtprotoPhase==='authorized'&&<div><p className="notice">Tài khoản Telegram đã được xác thực{mtprotoStatus.phone?' · '+mtprotoStatus.phone:''}.</p><button type="button" disabled={mtprotoBusy} onClick={()=>runMtproto('auth/logout',{})}>Đăng xuất phiên Telegram</button></div>}
+{mtprotoMessage&&<p className="notice" role="status">{mtprotoMessage}</p>}
+{mtprotoPhase==='authorized'&&<form onSubmit={e=>{e.preventDefault();runMtproto('chats',{title:mtprotoForm.title,about:mtprotoForm.about,type:mtprotoForm.kind})}}>
+<hr/><h3>Tạo Group / Channel mới</h3>
+<label>Tên</label><input maxLength="128" value={mtprotoForm.title} onChange={e=>setMtprotoForm({...mtprotoForm,title:e.target.value})} placeholder="Tên Group hoặc Channel" required/>
+<label>Loại chat</label><select value={mtprotoForm.kind} onChange={e=>setMtprotoForm({...mtprotoForm,kind:e.target.value})}><option value="group">Group (Supergroup)</option><option value="channel">Channel (Broadcast)</option></select>
+<label>Mô tả</label><textarea maxLength="255" value={mtprotoForm.about} onChange={e=>setMtprotoForm({...mtprotoForm,about:e.target.value})} placeholder="Mô tả (không bắt buộc)"/>
+<button type="submit" disabled={mtprotoBusy}>Tạo bằng MTProto</button>
+</form>}
+{mtprotoStatus.chats?.length>0&&<div className="recent-row"><b>Chat trong tài khoản</b>{mtprotoStatus.chats.slice(0,12).map((x,i)=><p key={x.id||i}>{x.title} · {x.type} · {x.id}</p>)}</div>}
+</section>
+<section className="panel">
+<h3><MessageSquare size={17}/> Kết nối Group / Channel qua Bot API</h3>
+<p>Nhập Chat ID cá nhân hoặc Group/Channel. Với Chat ID cá nhân 1006015662083 đã điền sẵn, hãy chọn bot và bảo đảm tài khoản Telegram đã mở bot rồi bấm Start. Với Group/Channel, thêm bot và cấp quyền quản trị.</p>
+<form onSubmit={e=>{e.preventDefault();act(async()=>{await req('/v1/chats',{method:'POST',body:JSON.stringify({bot_id:Number(chatForm.bot_id),chat_id:chatForm.chat_id})});setChatForm({bot_id:'',chat_id:'1006015662083'});await load()})}}>
+<label>Bot quản lý</label>
+<select value={chatForm.bot_id} onChange={e=>setChatForm({...chatForm,bot_id:e.target.value})} required disabled={!(data.bots||[]).some(b=>b.enabled)}><option value="">{(data.bots||[]).some(b=>b.enabled)?"Chọn bot quản lý":"Chưa có bot đang bật"}</option>{(data.bots||[]).filter(b=>b.enabled).map(b=><option key={b.id} value={b.id}>{b.name} · @{b.username}</option>)}</select>
+{!(data.bots||[]).some(b=>b.enabled)&&<div className="notice" role="status"><b>Chưa có bot khả dụng để quản lý chat.</b><p>Hãy kết nối bot bằng token từ @BotFather trong mục Bots, sau đó quay lại đây và tải lại danh sách.</p><button type="button" onClick={()=>setPage("bots")}>Đi tới mục Bots</button> <button type="button" onClick={load}>Tải lại danh sách bot</button></div>}
+{(data.bots||[]).some(b=>!b.enabled)&&<p className="muted">Có {(data.bots||[]).filter(b=>!b.enabled).length} bot đang tắt. Bật bot trong mục Bots để chọn quản lý chat.</p>}
+<label>Chat ID hoặc @username</label>
+<input placeholder="1006015662083 hoặc -1001234567890 hoặc @username" value={chatForm.chat_id} onChange={e=>setChatForm({...chatForm,chat_id:e.target.value})} required/>
+<p>Chat cá nhân: người dùng phải bấm Start với bot. Group/Channel: bot phải có quyền quản trị. Hub xác minh trực tiếp qua Telegram trước khi lưu.</p>
+<button type="submit">Xác minh và kết nối</button>
+</form>
+</section>
+<Rows rows={data.chats} render={x=><>
+<b>{x.title}</b><span>{x.chat_type} · {x.bot_name||('Bot #'+x.bot_id)}</span><em>{x.username?'@'+x.username:x.chat_id}</em>{x.invite_link&&<a href={x.invite_link} target="_blank" rel="noreferrer">Liên kết mời ↗</a>}
+<form className="chat-publish-form" onSubmit={e=>{e.preventDefault();const form=e.currentTarget;const message=form.elements.message.value;const selectedMedia=form.elements.media_id.value;act(async()=>{await req('/v1/chats/'+x.id+'/send',{method:'POST',body:JSON.stringify({message,media_id:selectedMedia||null})});form.reset()})}}>
+<input name="message" maxLength="4096" placeholder="Nội dung gửi vào chat…"/>
+<select name="media_id" defaultValue=""><option value="">Không đính kèm media</option>{(data.media||[]).map(m=><option key={m.id} value={m.id}>{m.filename}</option>)}</select>
+<button type="submit">Gửi vào chat</button>
+</form>
+<button onClick={()=>act(()=>req('/v1/chats/'+x.id,{method:'DELETE'}))}>Ngắt kết nối</button>
+</>}/>
+</>}
+{page==='workflows'&&<>
+<section className="panel">
+<h3><Workflow size={17}/> AI Workflow Studio</h3>
+<p>Khu vực thiết kế luồng tự động hóa cho Telegram Hub. Bản thiết kế được lưu vào Hub; việc chạy AI thực tế cần kết nối runtime/model SDK và khóa API phía backend, không đặt khóa trong trình duyệt.</p>
+<form onSubmit={e=>{e.preventDefault();act(async()=>{await req('/v1/workflows',{method:'POST',body:JSON.stringify({name:workflowForm.name,trigger_type:workflowForm.trigger,instruction:workflowForm.instruction})});setWorkflowForm({name:'',trigger:'new_subscriber',instruction:''});await load()})}}>
+<label>Tên workflow</label><input placeholder="Ví dụ: Chào mừng thành viên mới" value={workflowForm.name} onChange={e=>setWorkflowForm({...workflowForm,name:e.target.value})} required/>
+<label>Sự kiện kích hoạt</label><select value={workflowForm.trigger} onChange={e=>setWorkflowForm({...workflowForm,trigger:e.target.value})}><option value="new_subscriber">Thành viên mới</option><option value="new_message">Tin nhắn mới</option><option value="scheduled">Theo lịch</option><option value="manual">Chạy thủ công</option></select>
+<label>Chỉ dẫn cho AI</label><textarea placeholder="Mô tả nhiệm vụ, quy tắc và kết quả mong muốn…" value={workflowForm.instruction} onChange={e=>setWorkflowForm({...workflowForm,instruction:e.target.value})} required/>
+<button type="submit">Lưu bản thiết kế workflow</button>
+</form>
+</section>
+<section className="panel"><h3>AI Runtime</h3><p><b>Trạng thái: đã tích hợp Apiway AI runtime.</b> Workflow chạy thật qua Apiway AI, lưu lịch sử và audit ở backend. Chỉ gọi AI khi quản trị viên bấm Chạy thử; mỗi lần chạy có thể sử dụng credit.</p><p>Trigger tự động theo sự kiện Telegram sẽ được bật riêng sau khi kết nối nguồn sự kiện.</p></section>
+{(data.workflows||[]).length>0&&<section className="panel"><h3>Workflow đã lưu</h3>{data.workflows.map(x=><div className="recent-row" key={x.id}><b>{x.name}</b><span>{x.trigger_type.replaceAll('_',' ')} · {x.status}</span><p>{x.instruction}</p><button onClick={()=>act(async()=>{const result=await req('/v1/workflows/'+x.id+'/run',{method:'POST',body:JSON.stringify({input:{event:x.trigger_type,source:'manual_test',message:{text:'Xin chào, tôi cần hỗ trợ'},test:true}})});setWorkflowOutput({...workflowOutput,[x.id]:result.output})})}>Chạy thử AI</button><button onClick={()=>act(()=>req('/v1/workflows/'+x.id,{method:'DELETE'}))}>Xóa bản nháp</button>{workflowOutput[x.id]&&<pre className="workflow-output">{workflowOutput[x.id]}</pre>}</div>)}</section>}
 </>}
 {page==='users'&&<Rows rows={data.users} render={x=>
 <>
@@ -140,7 +291,7 @@ setBot({name:'',token:''})})}}>
 <section className="panel">
 <h3>Tạo chiến dịch</h3>
 <form onSubmit={e=>{e.preventDefault();
-act(()=>req('/v1/campaigns',{method:'POST',body:JSON.stringify({...c,bot_id:Number(c.bot_id),media_id:mediaId?Number(mediaId):null,scheduled_at:schedule?new Date(schedule).toISOString():null})}))}}>
+act(()=>req('/v1/campaigns',{method:'POST',body:JSON.stringify({...c,bot_id:Number(c.bot_id),media_id:mediaId||null,scheduled_at:schedule?new Date(schedule).toISOString():null})}))}}>
 <select value={c.bot_id} onChange={e=>setC({...c,bot_id:e.target.value})} required>
 <option value="">Chọn bot</option>{(data.bots||[]).map(b=>
 <option value={b.id}>{b.name}</option>)}</select>
@@ -179,16 +330,17 @@ await req('/v1/media',{method:'POST',body:d})})}}/>
 <>
 <b>{x.action}</b>
 <span>{x.detail}</span>
-</>}/>}\n{page==='admins'&&<>
+</>}/>}
+{page==='admins'&&<>
 <section className="panel">
 <h3>Tạo tài khoản quản trị</h3>
+<p>Tạo tài khoản nội bộ. Mật khẩu phải có ít nhất 8 ký tự.</p>
 <form onSubmit={e=>{e.preventDefault();
-act(async()=>{await req('/v1/admins',{method:'POST',body:JSON.stringify({...adminForm,recovery_email:adminForm.recovery_email||null})});
+act(async()=>{await req('/v1/admins',{method:'POST',body:JSON.stringify({username:adminForm.username,password:adminForm.password,role:adminForm.role})});
 setAdminForm({username:'',password:'',role:'operator',recovery_email:''});
 await loadAdmins()})}}>
 <input placeholder="Tên đăng nhập" value={adminForm.username} onChange={e=>setAdminForm({...adminForm,username:e.target.value})} required/>
-<input type="password" minLength="12" placeholder="Mật khẩu tối thiểu 12 ký tự" value={adminForm.password} onChange={e=>setAdminForm({...adminForm,password:e.target.value})} required/>
-<input type="email" placeholder="Email khôi phục tài khoản" value={adminForm.recovery_email} onChange={e=>setAdminForm({...adminForm,recovery_email:e.target.value})}/>
+<input type="password" minLength="8" placeholder="Mật khẩu tối thiểu 8 ký tự" value={adminForm.password} onChange={e=>setAdminForm({...adminForm,password:e.target.value})} required/>
 <select value={adminForm.role} onChange={e=>setAdminForm({...adminForm,role:e.target.value})}>
 <option value="operator">Operator</option>
 <option value="viewer">Viewer</option>
@@ -198,53 +350,16 @@ await loadAdmins()})}}>
 </form>
 </section>
 <section className="panel">
-<h3>Xác thực hai lớp (2FA)</h3>
-<p>Trạng thái: {twofaStatus?.enabled?'Đang bật':'Chưa bật'} · Mã dự phòng còn lại: {twofaStatus?.backup_codes_remaining??'—'}</p>
-<button onClick={()=>act(async()=>{let x=await req('/v1/auth/2fa/setup',{method:'POST'});
-setTwofa({...twofa,secret:x.secret,uri:x.otpauth_url})})}>Tạo khóa 2FA</button>{twofa.secret&&<>
-<p>Nhập thủ công trong Authenticator: <b>{twofa.secret}</b>
-</p>
-<small>{twofa.uri}</small>
-<input placeholder="Mã 6 số" value={twofa.code} onChange={e=>setTwofa({...twofa,code:e.target.value})}/>
-<button onClick={()=>act(async()=>{let result=await req('/v1/auth/2fa/enable',{method:'POST',body:JSON.stringify({code:twofa.code})});
-setBackupCodes(result.backup_codes||[]);
-setTwofaStatus({enabled:true,backup_codes_remaining:(result.backup_codes||[]).length});
-setTwofa({secret:'',uri:'',code:''})})}>Xác nhận và bật 2FA</button>
-</>}{backupCodes.length>0&&<div className="notice">
-<h4>Mã dự phòng 2FA — chỉ hiển thị lần này</h4>
-<p>Lưu các mã này ở nơi an toàn. Mỗi mã chỉ sử dụng được một lần.</p>
-<pre>{backupCodes.join('\n')}</pre>
-<button onClick={()=>setBackupCodes([])}>Đã lưu, ẩn mã</button>
-</div>}<input inputMode="numeric" placeholder="Mã Authenticator hiện tại để tạo lại" value={backupCodeOtp} onChange={e=>setBackupCodeOtp(e.target.value)}/>
-<button onClick={()=>act(async()=>{let result=await req('/v1/auth/2fa/backup-codes/regenerate',{method:'POST',body:JSON.stringify({code:backupCodeOtp})});
-setBackupCodes(result.backup_codes);
-setTwofaStatus({enabled:true,backup_codes_remaining:result.backup_codes.length});
-setBackupCodeOtp('')})}>Tạo lại mã dự phòng</button>
-</section>
-<section className="panel">
-<h3>Email khôi phục của tài khoản hiện tại</h3>
-<p>Trạng thái: {recoveryStatus?.verified?'Đã xác minh':'Chưa xác minh'}{recoveryStatus?.email?' · '+recoveryStatus.email:''}{recoveryStatus?.pending_email?' · Đang chờ xác minh '+recoveryStatus.pending_email:''}</p>
-<form onSubmit={e=>{e.preventDefault();
-act(async()=>{let j=await req('/v1/auth/recovery-email/request',{method:'POST',body:JSON.stringify({email:recoveryEmail})});
-setVerifyMessage(j.message);
-setRecoveryStatus({...(recoveryStatus||{}),verified:false,pending_email:recoveryEmail});
-setRecoveryEmail('')})}}>
-<input type="email" placeholder="Email để nhận liên kết xác minh" value={recoveryEmail} onChange={e=>setRecoveryEmail(e.target.value)} required/>
-<button>Gửi liên kết xác minh</button>
-</form>
-</section>
+<h3>Danh sách tài khoản</h3>
+<p>Hiện backend chỉ hỗ trợ xem và tạo tài khoản. Chỉnh sửa vai trò, khóa tài khoản, 2FA và email khôi phục chưa được bật.</p>
 <Rows rows={admins} render={x=>
 <>
 <b>{x.username}</b>
-<select value={x.role} onChange={e=>act(async()=>{await req('/v1/admins/'+x.id+'/role?role='+e.target.value,{method:'PATCH'});
-await loadAdmins()})}>
-<option value="admin">Admin</option>
-<option value="operator">Operator</option>
-<option value="viewer">Viewer</option>
-</select>
-<em>{x.totp_enabled?'2FA bật':'2FA tắt'}</em>{x.enabled&&<button onClick={()=>act(async()=>{await req('/v1/admins/'+x.id+'/disable',{method:'PATCH'});
-await loadAdmins()})}>Vô hiệu hóa</button>}</>}/>
-</>}<footer>Telegram Hub · API v1</footer>
+<span>Vai trò: {x.role}</span>
+<em>{x.enabled?'Đang hoạt động':'Đã vô hiệu hóa'}</em>
+</>}/>
+</section>
+</>}<footer>Telegram Hub · API v1 · Đăng nhập: {currentAdmin?.username||'Quản trị viên'}</footer>
 </main>
 </div>}
 function Rows({rows=[],render}){return <section className="panel rows">{rows.length?rows.map(x=>
