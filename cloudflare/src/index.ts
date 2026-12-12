@@ -72,7 +72,7 @@ export default {
   }
   if(url.pathname.startsWith("/v1/mtproto/"))return mtprotoBridge(request,env);
   if(url.pathname.startsWith("/telegram/")){const secret=request.headers.get("X-Telegram-Bot-Api-Secret-Token");if(secret!==env.TELEGRAM_WEBHOOK_SECRET)return json({error:"forbidden"},403);return api(env,request)}
-  if(url.pathname.startsWith("/v1/")||url.pathname.startsWith("/external/v1/")||url.pathname==="/health"||url.pathname==="/setup/admin"||url.pathname==="/setup/admin/password")return api(env,request);
+  if(url.pathname.startsWith("/v1/")||url.pathname.startsWith("/external/v1/")||url.pathname.startsWith("/public/video/")||url.pathname==="/health"||url.pathname==="/setup/admin"||url.pathname==="/setup/admin/password")return api(env,request);
   if(env.APP_ORIGIN&&url.origin!==env.APP_ORIGIN&&url.pathname.startsWith("/"))return json({error:"origin_not_allowed"},403);
   return env.ASSETS?env.ASSETS.fetch(request):json({service:"Telegram Hub",status:"ok",domain:"hub.ocodejs.studio"});
  },
