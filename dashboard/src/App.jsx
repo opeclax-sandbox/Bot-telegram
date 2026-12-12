@@ -39,6 +39,7 @@ const[mtprotoStatus,setMtprotoStatus]=useState({authorized:false,chats:[]});
 const[mtprotoMessage,setMtprotoMessage]=useState('');
 const[mtprotoBusy,setMtprotoBusy]=useState(false);
 const[workflowForm,setWorkflowForm]=useState({name:'',trigger:'new_subscriber',instruction:''});
+const[workflowOutput,setWorkflowOutput]=useState({});
 const[workflows,setWorkflows]=useState([]);
 const[c,setC]=useState({bot_id:'',title:'',message:''});
 async function req(path,opts={}){let h={...(opts.body instanceof FormData?{}:{'Content-Type':'application/json'}),...(token?{Authorization:'Bearer '+token}:{})};
@@ -275,8 +276,8 @@ return created;})}}>
 <button type="submit">Lưu bản thiết kế workflow</button>
 </form>
 </section>
-<section className="panel"><h3>SDK / Runtime connection</h3><p><b>Trạng thái: chưa kết nối.</b> Apiway AI Workspace chưa cung cấp SDK endpoint/credential được cấu hình cho Cloudflare Worker này. Chưa bật chạy AI để tránh báo thành công giả.</p><p>Khi có runtime, adapter sẽ chạy ở Worker, giữ API key bằng Cloudflare secret và ghi audit cho mỗi lần chạy.</p></section>
-{(data.workflows||[]).length>0&&<section className="panel"><h3>Workflow đã lưu</h3>{data.workflows.map(x=><div className="recent-row" key={x.id}><b>{x.name}</b><span>{x.trigger_type.replaceAll('_',' ')} · {x.status}</span><p>{x.instruction}</p><button onClick={()=>act(()=>req('/v1/workflows/'+x.id,{method:'DELETE'}))}>Xóa bản nháp</button></div>)}</section>}
+<section className="panel"><h3>AI Runtime</h3><p><b>Trạng thái: đã tích hợp Apiway AI runtime.</b> Workflow chạy thật qua Apiway AI, lưu lịch sử và audit ở backend. Chỉ gọi AI khi quản trị viên bấm Chạy thử; mỗi lần chạy có thể sử dụng credit.</p><p>Trigger tự động theo sự kiện Telegram sẽ được bật riêng sau khi kết nối nguồn sự kiện.</p></section>
+{(data.workflows||[]).length>0&&<section className="panel"><h3>Workflow đã lưu</h3>{data.workflows.map(x=><div className="recent-row" key={x.id}><b>{x.name}</b><span>{x.trigger_type.replaceAll('_',' ')} · {x.status}</span><p>{x.instruction}</p><button onClick={()=>act(async()=>{const result=await req('/v1/workflows/'+x.id+'/run',{method:'POST',body:JSON.stringify({input:{event:x.trigger_type,source:'manual_test',message:{text:'Xin chào, tôi cần hỗ trợ'},test:true}})});setWorkflowOutput({...workflowOutput,[x.id]:result.output})})}>Chạy thử AI</button><button onClick={()=>act(()=>req('/v1/workflows/'+x.id,{method:'DELETE'}))}>Xóa bản nháp</button>{workflowOutput[x.id]&&<pre className="workflow-output">{workflowOutput[x.id]}</pre>}</div>)}</section>}
 </>}
 {page==='users'&&<Rows rows={data.users} render={x=>
 <>
