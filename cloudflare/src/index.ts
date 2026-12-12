@@ -56,6 +56,13 @@ async function mtprotoBridge(request:Request,env:Env):Promise<Response>{
 export default {
  async fetch(request:Request,env:Env,ctx:ExecutionContext):Promise<Response>{
   const url=new URL(request.url);
+  if(url.pathname === "/internal/mtproto/session") {
+   const supplied=request.headers.get("x-bridge-token")||"";
+   if(!env.MTPROTO_BRIDGE_TOKEN || supplied.length!==env.MTPROTO_BRIDGE_TOKEN.length || !crypto.subtle.timingSafeEqual) {
+    if(supplied!==env.MTPROTO_BRIDGE_TOKEN) return json({detail:"Unauthorized"},401);
+   } else if(supplied!==env.MTPROTO_BRIDGE_TOKEN) return json({detail:"Unauthorized"},401);
+   return api(env,request);
+  }
   if(url.pathname.startsWith("/v1/mtproto/"))return mtprotoBridge(request,env);
   if(url.pathname.startsWith("/telegram/")){const secret=request.headers.get("X-Telegram-Bot-Api-Secret-Token");if(secret!==env.TELEGRAM_WEBHOOK_SECRET)return json({error:"forbidden"},403);return api(env,request)}
   if(url.pathname.startsWith("/v1/")||url.pathname==="/health"||url.pathname==="/setup/admin"||url.pathname==="/setup/admin/password")return api(env,request);
@@ -99,6 +106,23 @@ export class HubDatabase {
     const path = url.pathname;
     try {
       if (path === "/health") return json({ status: "ok", storage: "durable-object-sqlite" });
+      if (path === "/internal/mtproto/session") {
+        if (request.method === "GET") {
+          const row = this.rows("SELECT session_enc FROM mtproto_account WHERE id=1")[0];
+          return row?.session_enc ? json({ value: row.session_enc }) : json({ value: null });
+        }
+        if (request.method === "PUT") {
+          const body = await request.json() as any;
+          if (typeof body.value !== "string" || body.value.length > 20000) return json({ detail: "Invalid session payload" }, 400);
+          this.state.storage.sql.exec("INSERT INTO mtproto_account(id,session_enc,updated_at) VALUES(1,?,CURRENT_TIMESTAMP) ON CONFLICT(id) DO UPDATE SET session_enc=excluded.session_enc,updated_at=CURRENT_TIMESTAMP", body.value);
+          return json({ ok: true });
+        }
+        if (request.method === "DELETE") {
+          this.state.storage.sql.exec("DELETE FROM mtproto_account WHERE id=1");
+          return json({ ok: true });
+        }
+        return json({ detail: "Method not allowed" }, 405);
+      }
 
       if (path === "/setup/admin" && request.method === "POST") {
         if (!this.env.BOOTSTRAP_KEY || request.headers.get("x-bootstrap-key") !== this.env.BOOTSTRAP_KEY) return json({ detail: "Invalid bootstrap key" }, 403);
