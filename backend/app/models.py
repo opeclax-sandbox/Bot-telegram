@@ -12,10 +12,30 @@ class AdminUser(Base):
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     recovery_email: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    pending_recovery_email: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    recovery_email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     failed_login_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     lockout_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     locked_until: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
     token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+class RecoveryEmailVerification(Base):
+    __tablename__ = "recovery_email_verifications"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    admin_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    email: Mapped[str] = mapped_column(String(254))
+    expires_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+class TwoFactorBackupCode(Base):
+    __tablename__ = "two_factor_backup_codes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    admin_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id", ondelete="CASCADE"), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    used_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 class PasswordResetToken(Base):
     __tablename__ = "password_reset_tokens"
