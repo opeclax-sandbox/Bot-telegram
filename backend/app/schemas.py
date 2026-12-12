@@ -9,6 +9,9 @@ class LoginIn(BaseModel):
 class RecoveryEmailIn(BaseModel):
     email: EmailStr
 
+class TokenIn(BaseModel):
+    token: str = Field(min_length=32, max_length=256)
+
 class PasswordResetRequestIn(BaseModel):
     username_or_email: str = Field(min_length=3, max_length=254)
 
