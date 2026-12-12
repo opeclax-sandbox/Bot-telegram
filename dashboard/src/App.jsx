@@ -1,4 +1,5 @@
 import React,{useEffect,useState}from'react';
+import {LayoutDashboard, Bot, Users, Send, Images, ClipboardList, Shield, LogOut, X, RefreshCw, Menu, Activity, Plus, ArrowUpRight} from 'lucide-react';
 const API=import.meta.env.VITE_API_URL||'';
 export default function App(){const[token,setToken]=useState(localStorage.getItem('hub_token')||'');
 const[page,setPage]=useState('dashboard');
@@ -6,6 +7,9 @@ const[menuOpen,setMenuOpen]=useState(false);
 const[authTabRecover,setAuthTabRecover]=useState(!!new URLSearchParams(window.location.hash.slice(1)).get('reset_token'));
 const[data,setData]=useState({});
 const[err,setErr]=useState('');
+const[loading,setLoading]=useState(false);
+const[health,setHealth]=useState('checking');
+const[lastUpdated,setLastUpdated]=useState(null);
 const[login,setLogin]=useState({username:'admin',password:''});
 const[otp,setOtp]=useState('');
 const[recovery,setRecovery]=useState('');
@@ -41,10 +45,13 @@ document.body.appendChild(a);
 a.click();
 a.remove();
 URL.revokeObjectURL(url)}catch(e){setErr(e.message)}}async function loadAdmins(){try{setAdmins(await req('/v1/admins'))}catch(e){setErr(e.message)}}async function load(){if(!token)return;
+setLoading(true);
 try{let keys=['dashboard','bots','users','campaigns','media','audit'];
 let vals=await Promise.all(keys.map(k=>req('/v1/'+k)));
 setData(Object.fromEntries(keys.map((k,i)=>[k,vals[i]])));
-setErr('')}catch(e){setErr(e.message)}}useEffect(()=>{load()},[token]);
+setErr('');setLastUpdated(new Date())}catch(e){setErr(e.message)}finally{setLoading(false)}}
+async function checkHealth(){try{let r=await fetch(API+'/health');if(!r.ok)throw Error('API không phản hồi');let j=await r.json();setHealth(j.status==='ok'?'online':'offline')}catch(e){setHealth('offline')}}
+useEffect(()=>{load();checkHealth()},[token]);
 useEffect(()=>{if(token&&page==='admins')loadAdmins()},[token,page]);
 async function signin(e){e.preventDefault();
 try{let j=await req('/v1/auth/login',{method:'POST',body:JSON.stringify({...login,otp_code:otp||null})});
@@ -110,18 +117,18 @@ let nav=[['dashboard','Tổng quan'],['bots','Bots'],['users','Người dùng'],
 return <div className="app">
 {menuOpen&&<button className="menu-scrim" aria-label="Đóng menu" onClick={()=>setMenuOpen(false)}/>}
 <aside className={menuOpen?'navigation open':'navigation'} aria-label="Menu điều hướng">
-<div className="nav-brand"><span className="brand-mark">◈</span><div><b>Telegram Hub</b><small>CONTROL CENTER</small></div><button className="nav-close" onClick={()=>setMenuOpen(false)} aria-label="Đóng menu">×</button></div>
+<div className="nav-brand"><span className="brand-mark">◈</span><div><b>Telegram Hub</b><small>CONTROL CENTER</small></div><button className="nav-close" onClick={()=>setMenuOpen(false)} aria-label="Đóng menu"><X size={18}/></button></div>
 <div className="nav-section"><small>WORKSPACE</small>{nav.slice(0,5).map(([id,n])=>
-<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({'dashboard':'⌂','bots':'⌘','users':'◎','campaigns':'↗','media':'▧'})[id]}</span>{n}{page===id&&<i/>}</button>)}</div>
+<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({dashboard:<LayoutDashboard/>,bots:<Bot/>,users:<Users/>,campaigns:<Send/>,media:<Images/>})[id]}</span><span className="nav-label">{n}</span></button>)}</div>
 <div className="nav-section"><small>SYSTEM</small>{nav.slice(5).map(([id,n])=>
-<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{id==='audit'?'≋':'⚙'}</span>{n}{page===id&&<i/>}</button>)}</div>
-<div className="nav-bottom"><span className="status-dot"/> Cloudflare Worker <small>ONLINE API</small><button onClick={()=>{localStorage.removeItem('hub_token');setToken('');setMenuOpen(false)}}>↪ Đăng xuất</button></div>
+<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{id==='audit'?<ClipboardList/>:<Shield/>}</span><span className="nav-label">{n}</span></button>)}</div>
+<div className="nav-bottom"><span className={'status-dot '+(health==='online'?'is-online':health==='offline'?'is-offline':'is-checking')}/><span>Cloudflare Worker</span><small>{health==='online'?'API ĐANG HOẠT ĐỘNG':health==='offline'?'API KHÔNG KẾT NỐI':'ĐANG KIỂM TRA API'}</small><button onClick={()=>{localStorage.removeItem('hub_token');setToken('');setMenuOpen(false)}}><LogOut size={15}/> Đăng xuất</button></div>
 </aside>
 <main>
 <header className="topbar">
-<button className="menu-toggle" onClick={()=>setMenuOpen(true)} aria-label="Mở menu"><span/><span/><span/></button>
+<button className="menu-toggle" onClick={()=>setMenuOpen(true)} aria-label="Mở menu"><Menu size={19}/></button>
 <div className="topbar-title"><small>TELEGRAM HUB / WORKSPACE</small><h1>{nav.find(x=>x[0]===page)?.[1]}</h1></div>
-<button className="refresh-button" onClick={load} aria-label="Làm mới">↻</button>
+<div className="refresh-wrap"><button className={'refresh-button '+(loading?'is-loading':'')} onClick={()=>{load();checkHealth()}} aria-label="Làm mới" disabled={loading}><RefreshCw size={17}/></button><small>{lastUpdated?'Cập nhật '+lastUpdated.toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'}):'Chưa cập nhật'}</small></div>
 </header>{err&&<p className="error">{err}</p>}{verifyToken&&<section className="panel">
 <h3>Xác minh email khôi phục</h3>
 <p>Liên kết xác minh đã được mở. Xác nhận để kích hoạt email khôi phục.</p>
@@ -130,14 +137,18 @@ return <div className="app">
 {page==='dashboard'&&<>
 <section className="hero">
 <small>TELEGRAM AUTOMATION PLATFORM</small>
-<h2>Quản trị Telegram tập trung.</h2>
+<h2>Quản trị Telegram Hub.</h2>
 <p>Theo dõi bot, subscriber, chiến dịch và media.</p>
 </section>
 <section className="stats">{[['Bots','bots'],['Người dùng','users'],['Chiến dịch','campaigns'],['Media','media']].map(([n,k])=>
-<article>
+<article key={k}>
 <span>{n}</span>
-<b>{data.dashboard?.[k]||0}</b>
+{loading&&!data.dashboard?<div className="stat-skeleton"/>:<b>{data.dashboard?.[k]??0}</b>}
 </article>)}</section>
+{err&&!data.dashboard&&<section className="panel state-panel"><b>Không tải được dữ liệu tổng quan</b><p>{err}</p><button onClick={load}>Thử tải lại</button></section>}
+{!loading&&!err&&data.dashboard&&Number(data.dashboard.bots||0)===0&&<section className="panel empty-start"><small>BẮT ĐẦU SỬ DỤNG</small><h3>Chưa có bot nào được kết nối</h3><p>Kết nối bot Telegram đầu tiên để bắt đầu quản lý người dùng và gửi chiến dịch.</p><button onClick={()=>setPage('bots')}><Plus size={16}/> Thêm bot đầu tiên</button></section>}
+<section className="panel quick-actions"><h3>Truy cập nhanh</h3><button onClick={()=>setPage('bots')}><Bot size={17}/> Thêm bot <ArrowUpRight size={14}/></button><button onClick={()=>setPage('campaigns')}><Send size={17}/> Tạo chiến dịch <ArrowUpRight size={14}/></button><button onClick={()=>setPage('media')}><Images size={17}/> Tải media <ArrowUpRight size={14}/></button></section>
+<section className="panel"><h3>Chiến dịch gần đây</h3>{(data.campaigns||[]).slice(0,3).length?(data.campaigns||[]).slice(0,3).map(x=><div className="recent-row" key={x.id}><b>{x.title}</b><span>{x.status} · Đã gửi {x.sent_count||0} · Lỗi {x.failed_count||0}</span></div>):<p className="muted">Chưa có chiến dịch. Các chiến dịch mới sẽ xuất hiện tại đây.</p>}</section>
 </>}
 {page==='bots'&&<>
 <section className="panel">
@@ -282,7 +293,7 @@ await loadAdmins()})}>
 </select>
 <em>{x.totp_enabled?'2FA bật':'2FA tắt'}</em>{x.enabled&&<button onClick={()=>act(async()=>{await req('/v1/admins/'+x.id+'/disable',{method:'PATCH'});
 await loadAdmins()})}>Vô hiệu hóa</button>}</>}/>
-</>}<footer>Telegram Hub · API v1</footer>
+</>}<footer>Telegram Hub · API v1 · Đăng nhập: {login.username||'Quản trị viên'}</footer>
 </main>
 </div>}
 function Rows({rows=[],render}){return <section className="panel rows">{rows.length?rows.map(x=>
