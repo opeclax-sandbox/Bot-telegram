@@ -1,5 +1,5 @@
 import React,{useEffect,useState}from'react';
-import {LayoutDashboard, Bot, Users, Send, Images, ClipboardList, Shield, LogOut, X, RefreshCw, Menu, Activity, Plus, ArrowUpRight, UserRound, KeyRound, MessageSquare, Radio, Workflow, Link2} from 'lucide-react';
+import {LayoutDashboard, Bot, Users, Send, Images, ClipboardList, Shield, LogOut, X, RefreshCw, Menu, Activity, Plus, ArrowUpRight, UserRound, KeyRound, MessageSquare, Radio, Workflow, Link2, Film} from 'lucide-react';
 const API=import.meta.env.VITE_API_URL||'';
 export default function App(){const[token,setToken]=useState(localStorage.getItem('hub_token')||'');
 const[page,setPage]=useState('dashboard');
@@ -163,7 +163,7 @@ return <div className="app">
 <aside className={menuOpen?'navigation open':'navigation'} aria-label="Menu điều hướng">
 <div className="nav-brand"><span className="brand-mark">◈</span><div><b>Telegram Hub</b><small>CONTROL CENTER</small></div><button className="nav-close" onClick={()=>setMenuOpen(false)} aria-label="Đóng menu"><X size={18}/></button></div>
 <div className="nav-section"><small>WORKSPACE</small>{nav.slice(0,8).map(([id,n])=>
-<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({dashboard:<LayoutDashboard/>,bots:<Bot/>,chats:<MessageSquare/>,users:<Users/>,campaigns:<Send/>,media:<Images/>,workflows:<Workflow/>,profile:<UserRound/>})[id]}</span><span className="nav-label">{n}</span></button>)}</div>
+<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({dashboard:<LayoutDashboard/>,bots:<Bot/>,chats:<MessageSquare/>,users:<Users/>,campaigns:<Send/>,media:<Images/>,workflows:<Workflow/>,profile:<UserRound/>,videos:<Film/>})[id]}</span><span className="nav-label">{n}</span></button>)}</div>
 <div className="nav-section"><small>SYSTEM</small>{nav.slice(8).map(([id,n])=>
 <button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{id==='audit'?<ClipboardList/>:<Shield/>}</span><span className="nav-label">{n}</span></button>)}</div>
 <div className="nav-bottom"><span className={'status-dot '+(health==='online'?'is-online':health==='offline'?'is-offline':'is-checking')}/><span>Cloudflare Worker</span><small>{health==='online'?'API ĐANG HOẠT ĐỘNG':health==='offline'?'API KHÔNG KẾT NỐI':'ĐANG KIỂM TRA API'}</small><button onClick={()=>{localStorage.removeItem('hub_token');setToken('');setMenuOpen(false)}}><LogOut size={15}/> Đăng xuất</button></div>
@@ -287,6 +287,22 @@ return created;})}}>
 </form>
 <button onClick={()=>act(()=>req('/v1/chats/'+x.id,{method:'DELETE'}))}>Ngắt kết nối</button>
 </>}/>
+</>}
+{page==='videos'&&<>
+<section className="panel video-hub-head">
+<div className="video-hub-title"><div><small>TELEGRAM VIDEO CATALOG</small><h3><Film size={18}/> Video Hub</h3></div><button type="button" onClick={syncVideoCatalog} disabled={videoBusy||mtprotoBusy}>{videoBusy?<><RefreshCw size={15} className="spin"/> Đang đồng bộ…</>:<><RefreshCw size={15}/> Đồng bộ video</>}</button></div>
+<p>Đọc danh mục video và metadata từ các nguồn Telegram mà tài khoản đã tham gia. Video được mở tại bài đăng gốc trên Telegram; Hub không tải lại hoặc phát lại nội dung từ nguồn.</p>
+<div className="video-summary"><b>{videoCatalog.total||0}</b><span>video tìm thấy</span><b>{videoSources.filter(x=>x.enabled).length}</b><span>nguồn đang bật</span></div>
+{!mtprotoStatus.authorized&&<div className="notice"><b>Chưa kết nối tài khoản Telegram.</b><p>Vào Groups &amp; Channels để đăng nhập Telegram cá nhân, sau đó quay lại đây và bấm Đồng bộ video.</p><button type="button" onClick={()=>setPage('chats')}>Kết nối Telegram</button></div>}
+</section>
+<section className="panel video-source-panel"><div className="video-panel-heading"><h3>Nguồn Telegram</h3><button type="button" className="video-subtle-button" onClick={loadVideoSources}>Tải lại nguồn</button></div>
+{videoSources.length?videoSources.map(source=><div className="video-source-row" key={source.id}><div><b>{source.name}</b><small>{source.id}</small></div><label className="video-toggle"><input type="checkbox" checked={!!source.enabled} onChange={async e=>{const enabled=e.target.checked;try{await req('/v1/video-sources/'+encodeURIComponent(source.id),{method:'PATCH',body:JSON.stringify({enabled})});setVideoSources(old=>old.map(x=>x.id===source.id?{...x,enabled}:x));}catch(error){setErr(error.message)}}}/><span>{source.enabled?'Bật':'Tắt'}</span></label></div>):<p className="muted">Đang tải danh sách nguồn…</p>}
+</section>
+<section className="panel video-results"><div className="video-panel-heading"><h3>Danh sách video</h3><span className="video-count">{videoCatalog.total||0}</span></div>
+{videoCatalog.sources?.length?videoCatalog.sources.map(source=><div className="video-source-results" key={source.source_id}><div className="video-source-results-head"><b>{source.source_name}</b><span>{source.accessible?(source.items?.length||0)+' video':'Không truy cập được'}</span></div>
+{source.error&&<p className="muted">{source.error}</p>}
+{source.items?.length?source.items.map(item=><article className="video-item" key={item.id}><div className="video-thumb"><Film size={23}/></div><div className="video-item-info"><b>{item.title||'Video Telegram'}</b><small>{item.date?new Date(item.date).toLocaleString('vi-VN'):'Chưa rõ ngày'}{item.duration_seconds?' · '+Math.floor(item.duration_seconds/60)+':'+String(item.duration_seconds%60).padStart(2,'0'):''}</small><small>{(Number(item.size_bytes||0)/1048576).toFixed(1)} MB</small><a href={item.telegram_url} target="_blank" rel="noreferrer">Mở bài đăng gốc trên Telegram ↗</a></div></article>):<p className="muted video-empty-source">{source.accessible?'Chưa tìm thấy video trong 40 tin nhắn gần nhất.':'Tài khoản chưa tham gia hoặc không có quyền xem nguồn này.'}</p>}</div>):<div className="video-empty"><Film size={30}/><b>Chưa có video được tải vào danh mục</b><p>{mtprotoStatus.authorized?'Bấm “Đồng bộ video” để lấy danh sách từ các nguồn đang bật.':'Đăng nhập Telegram cá nhân trước, sau đó đồng bộ danh mục.'}</p><button type="button" onClick={syncVideoCatalog} disabled={videoBusy||!mtprotoStatus.authorized}>{videoBusy?'Đang đồng bộ…':'Đồng bộ ngay'}</button></div>}
+</section>
 </>}
 {page==='workflows'&&<>
 <section className="panel">
