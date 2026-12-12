@@ -9,7 +9,7 @@ export interface Env {
   TELEGRAM_WEBHOOK_SECRET: string;
   APP_ORIGIN?: string;
 }
-type CampaignJob = { campaignId: number; botId: number; userId: number; telegramId: number; message: string };
+type CampaignJob = { campaignId: number; botId: number; userId: number; telegramId: number; message: string; mediaId?: string };
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const b64=(bytes:Uint8Array)=>btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 const unb64=(s:string)=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
@@ -30,7 +30,7 @@ export default {
   return env.ASSETS?env.ASSETS.fetch(request):json({service:"Telegram Hub",status:"ok",domain:"hub.ocodejs.studio"});
  },
  async queue(batch:MessageBatch<CampaignJob>,env:Env):Promise<void>{
-  for(const msg of batch.messages){try{const r=await env.HUB_DB.get(env.HUB_DB.idFromName("telegram-hub-primary")).fetch("https://db.internal/internal/delivery",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(msg.body)});if(!r.ok)throw new Error("delivery lookup failed");const d=await r.json() as any;if(d.botToken&&d.telegramId){const resp=await fetch("https://api.telegram.org/bot"+d.botToken+"/sendMessage",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:d.telegramId,text:d.message})});const result=await resp.json() as any;await env.HUB_DB.get(env.HUB_DB.idFromName("telegram-hub-primary")).fetch("https://db.internal/internal/delivery-result",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({campaignId:d.campaignId,userId:d.userId,ok:!!result.ok,error:result.description||null})});if(!result.ok&&result.error_code===429){msg.retry({delaySeconds:30});continue;}}msg.ack()}catch{msg.retry({delaySeconds:30})}}
+  for(const msg of batch.messages){try{const r=await env.HUB_DB.get(env.HUB_DB.idFromName("telegram-hub-primary")).fetch("https://db.internal/internal/delivery",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(msg.body)});if(!r.ok)throw new Error("delivery lookup failed");const d=await r.json() as any;if(d.botToken&&d.telegramId){let resp:Response;if(d.mediaId){const object=await env.MEDIA.get(d.mediaId);if(!object)throw new Error("media not found");const form=new FormData();form.set("chat_id",String(d.telegramId));if(d.message)form.set("caption",d.message);const blob=new Blob([await object.arrayBuffer()],{type:d.mimeType||"application/octet-stream"});form.set(d.mimeType?.startsWith("image/")?"photo":"document",blob,d.filename||"media");resp=await fetch("https://api.telegram.org/bot"+d.botToken+"/"+(d.mimeType?.startsWith("image/")?"sendPhoto":"sendDocument"),{method:"POST",body:form});}else{resp=await fetch("https://api.telegram.org/bot"+d.botToken+"/sendMessage",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:d.telegramId,text:d.message})});}const result=await resp.json() as any;await env.HUB_DB.get(env.HUB_DB.idFromName("telegram-hub-primary")).fetch("https://db.internal/internal/delivery-result",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({campaignId:d.campaignId,userId:d.userId,ok:!!result.ok,error:result.description||null})});if(!result.ok&&result.error_code===429){msg.retry({delaySeconds:30});continue;}}msg.ack()}catch{msg.retry({delaySeconds:30})}}
  },
  async scheduled(_event:ScheduledController,env:Env):Promise<void>{await env.HUB_DB.get(env.HUB_DB.idFromName("telegram-hub-primary")).fetch("https://db.internal/internal/schedule",{method:"POST"})}
 };
@@ -46,11 +46,12 @@ export class HubDatabase {
         "CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY, username TEXT UNIQUE, password_hash TEXT, salt TEXT, role TEXT DEFAULT 'admin', enabled INTEGER DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS bots(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, token_enc TEXT, username TEXT, enabled INTEGER DEFAULT 1)",
         "CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER, telegram_id TEXT, username TEXT, first_name TEXT, status TEXT DEFAULT 'active', UNIQUE(bot_id, telegram_id))",
-        "CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER, title TEXT, message TEXT, status TEXT, scheduled_at TEXT, sent_count INTEGER DEFAULT 0, failed_count INTEGER DEFAULT 0)",
+        "CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER, title TEXT, message TEXT, media_id TEXT, status TEXT, scheduled_at TEXT, sent_count INTEGER DEFAULT 0, failed_count INTEGER DEFAULT 0)",
         "CREATE TABLE IF NOT EXISTS deliveries(campaign_id INTEGER, user_id INTEGER, status TEXT DEFAULT 'pending', error TEXT, PRIMARY KEY(campaign_id, user_id))",
         "CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, detail TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
       ];
       for (const statement of statements) sql.exec(statement);
+      try { sql.exec("ALTER TABLE campaigns ADD COLUMN media_id TEXT"); } catch {}
     });
   }
   rows(sql: string, ...args: any[]) {
@@ -92,7 +93,7 @@ export class HubDatabase {
         bots: this.rows("SELECT COUNT(*) AS n FROM bots")[0].n,
         users: this.rows("SELECT COUNT(*) AS n FROM users")[0].n,
         campaigns: this.rows("SELECT COUNT(*) AS n FROM campaigns")[0].n,
-        media: 0
+        media: (await this.env.MEDIA.list()).objects.length
       });
 
       if (path === "/v1/admins" && request.method === "GET") {
@@ -151,12 +152,12 @@ export class HubDatabase {
         const body = await request.json() as any;
         const bot = this.rows("SELECT id FROM bots WHERE id=? AND enabled=1", body.bot_id)[0];
         if (!bot || (!body.message && !body.media_id)) return json({ detail: "Bot hoặc nội dung không hợp lệ" }, 400);
-        this.state.storage.sql.exec("INSERT INTO campaigns(bot_id,title,message,status,scheduled_at) VALUES(?,?,?,?,?)", body.bot_id, body.title, body.message || "", body.scheduled_at ? "scheduled" : "queued", body.scheduled_at || null);
+        this.state.storage.sql.exec("INSERT INTO campaigns(bot_id,title,message,media_id,status,scheduled_at) VALUES(?,?,?,?,?,?)", body.bot_id, body.title, body.message || "", body.media_id || null, body.scheduled_at ? "scheduled" : "queued", body.scheduled_at || null);
         const id = this.rows("SELECT last_insert_rowid() AS id")[0].id;
         const recipients = this.rows("SELECT id,telegram_id FROM users WHERE bot_id=? AND status='active'", body.bot_id);
         for (const user of recipients) {
           this.state.storage.sql.exec("INSERT INTO deliveries(campaign_id,user_id) VALUES(?,?)", id, user.id);
-          if (!body.scheduled_at) await this.env.HUB_QUEUE.send({ campaignId: id, botId: body.bot_id, userId: user.id, telegramId: user.telegram_id, message: body.message || "" });
+          if (!body.scheduled_at) await this.env.HUB_QUEUE.send({ campaignId: id, botId: body.bot_id, userId: user.id, telegramId: user.telegram_id, message: body.message || "", mediaId: body.media_id || undefined });
         }
         return json({ id, status: body.scheduled_at ? "scheduled" : "queued", scheduled_at: body.scheduled_at || null });
       }
@@ -208,10 +209,11 @@ export class HubDatabase {
 
       if (path === "/internal/delivery" && request.method === "POST") {
         const body = await request.json() as any;
-        const campaign = this.rows("SELECT c.id,c.message,b.token_enc FROM campaigns c JOIN bots b ON b.id=c.bot_id WHERE c.id=?", body.campaignId)[0];
+        const campaign = this.rows("SELECT c.id,c.message,c.media_id,b.token_enc FROM campaigns c JOIN bots b ON b.id=c.bot_id WHERE c.id=?", body.campaignId)[0];
         const user = this.rows("SELECT telegram_id FROM users WHERE id=?", body.userId)[0];
         if (!campaign || !user) return json({});
-        return json({ campaignId: campaign.id, userId: body.userId, telegramId: user.telegram_id, message: campaign.message, botToken: await decrypt(campaign.token_enc, this.env.BOT_ENCRYPTION_KEY) });
+        const media = campaign.media_id ? await this.env.MEDIA.get(campaign.media_id) : null;
+        return json({ campaignId: campaign.id, userId: body.userId, telegramId: user.telegram_id, message: campaign.message, mediaId: campaign.media_id || null, mimeType: media?.httpMetadata?.contentType || null, filename: media?.customMetadata?.filename || null, botToken: await decrypt(campaign.token_enc, this.env.BOT_ENCRYPTION_KEY) });
       }
       if (path === "/internal/delivery-result" && request.method === "POST") {
         const body = await request.json() as any;
@@ -225,7 +227,7 @@ export class HubDatabase {
           const users = this.rows("SELECT id,telegram_id FROM users WHERE bot_id=? AND status='active'", campaign.bot_id);
           for (const user of users) {
             this.state.storage.sql.exec("INSERT OR IGNORE INTO deliveries(campaign_id,user_id) VALUES(?,?)", campaign.id, user.id);
-            await this.env.HUB_QUEUE.send({ campaignId: campaign.id, botId: campaign.bot_id, userId: user.id, telegramId: user.telegram_id, message: campaign.message });
+            await this.env.HUB_QUEUE.send({ campaignId: campaign.id, botId: campaign.bot_id, userId: user.id, telegramId: user.telegram_id, message: campaign.message, mediaId: campaign.media_id || undefined });
           }
           this.state.storage.sql.exec("UPDATE campaigns SET status='queued' WHERE id=?", campaign.id);
         }
