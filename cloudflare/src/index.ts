@@ -417,7 +417,9 @@ export class HubDatabase {
         if (!sources.length) return json({ ok: true, sources: [], total: 0 });
         const base = this.env.MTPROTO_BRIDGE_URL;
         if (!base || !this.env.MTPROTO_BRIDGE_TOKEN) return json({ detail: "MTProto Bridge chưa cấu hình." }, 503);
-        const catalogUrl = new URL("/v1/mtproto/catalog", base);\n        for (const key of ["source_id","offset_id","limit"]) { const value = new URL(request.url).searchParams.get(key); if (value) catalogUrl.searchParams.set(key, value); }\n        const upstream = await fetch(catalogUrl, { headers: { "x-bridge-token": this.env.MTPROTO_BRIDGE_TOKEN }, cache: "no-store", signal: AbortSignal.timeout(60000) });
+        const catalogUrl = new URL("/v1/mtproto/catalog", base);
+        for (const key of ["source_id","offset_id","limit"]) { const value = new URL(request.url).searchParams.get(key); if (value) catalogUrl.searchParams.set(key, value); }
+        const upstream = await fetch(catalogUrl, { headers: { "x-bridge-token": this.env.MTPROTO_BRIDGE_TOKEN }, cache: "no-store", signal: AbortSignal.timeout(60000) });
         const result = await upstream.json() as any;
         if (!upstream.ok) return json({ detail: result.detail || "Không lấy được danh mục Telegram." }, upstream.status);
         const active = new Set(sources.map((x:any) => x.id));
