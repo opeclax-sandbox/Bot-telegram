@@ -1,7 +1,7 @@
 import express from "express";
 import crypto from "node:crypto";
 import { TelegramClient, Api } from "telegram";
-import { StringSession } from "telegram/sessions";
+import { StringSession } from "telegram/sessions/index.js";
 import { errors } from "telegram";
 
 const app = express();
