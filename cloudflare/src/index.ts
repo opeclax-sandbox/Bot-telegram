@@ -26,31 +26,35 @@ async function derive(password:string,salt:Uint8Array){const key=await crypto.su
 async function encrypt(value:string,secret:string){const raw=await crypto.subtle.digest("SHA-256",enc.encode(secret));const key=await crypto.subtle.importKey("raw",raw,"AES-GCM",false,["encrypt"]);const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,enc.encode(value));return b64(iv)+"."+b64(new Uint8Array(ct))}
 async function decrypt(value:string,secret:string){const [i,c]=value.split(".");const raw=await crypto.subtle.digest("SHA-256",enc.encode(secret));const key=await crypto.subtle.importKey("raw",raw,"AES-GCM",false,["decrypt"]);return new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(i)},key,unb64(c)))}
 async function api(env:Env,request:Request){const id=env.HUB_DB.idFromName("telegram-hub-primary");return env.HUB_DB.get(id).fetch(new Request("https://db.internal"+new URL(request.url).pathname+new URL(request.url).search,request))}
-async function mtprotoBridge(request:Request):Promise<Response>{
+async function mtprotoBridge(request:Request,env:Env):Promise<Response>{
  const auth=request.headers.get("authorization")||"";
- if(!auth.startsWith("Bearer "))return json({detail:"Unauthorized"},401);
- const path=new URL(request.url).pathname.replace(/^\/v1\/mtproto\/?/,"");
+ const claims=auth.startsWith("Bearer ")?await verifyJwt(auth.slice(7),env.JWT_SECRET):null;
+ if(!claims||!["admin","operator"].includes(String(claims.role)))return json({detail:"Unauthorized"},401);
+ if(!env.MTPROTO_BRIDGE_URL||!env.MTPROTO_BRIDGE_TOKEN)return json({detail:"MTProto Bridge chưa được triển khai hoặc chưa cấu hình. Giao diện đã sẵn sàng nhưng cần dịch vụ MTProto Node.js và hai biến cấu hình Bridge."},503);
+ let base:URL;try{base=new URL(env.MTPROTO_BRIDGE_URL)}catch{return json({detail:"MTProto Bridge URL không hợp lệ."},503)}
+ if(base.protocol!=="https:")return json({detail:"MTProto Bridge bắt buộc dùng HTTPS."},503);
+ const path=new URL(request.url).pathname.replace(/^\\/v1\\/mtproto\\/?/,"");
  const method=request.method;
  let target="",payload:any={};
  if(method!=="GET"){try{payload=await request.json()}catch{return json({detail:"JSON không hợp lệ"},400)}}
  if(path==="status"&&method==="GET")target="status";
- else if(path==="auth/start"&&method==="POST"){target="auth/send-code"}
- else if(path==="auth/verify"&&method==="POST"){target="auth/verify-code";payload={phone:payload.phone,code:payload.code}}
- else if(path==="auth/password"&&method==="POST"){target="auth/verify-code";payload={password:payload.password}}
- else if(path==="auth/logout"&&method==="POST"){target="auth/logout";payload={}}
- else if(path==="chats"&&method==="POST"){target="chats/create";payload={title:payload.title,about:payload.about,kind:payload.type==="channel"?"channel":"group"}}
- else if(path==="messages"&&method==="POST"){target="messages/send"}
+ else if(path==="auth/start"&&method==="POST") {target="auth/start";payload={phone:payload.phone}}
+ else if(path==="auth/verify"&&method==="POST") {target="auth/verify";payload={phone:payload.phone,code:payload.code}}
+ else if(path==="auth/password"&&method==="POST") {target="auth/password";payload={password:payload.password}}
+ else if(path==="auth/logout"&&method==="POST") {target="auth/logout";payload={}}
+ else if(path==="chats"&&method==="POST") {target="chats";payload={title:payload.title,about:payload.about,kind:payload.type==="channel"?"channel":"group"}}
+ else if(path==="messages"&&method==="POST") {target="messages";payload}
  else return json({detail:"MTProto route not found"},404);
  try{
-  const upstream=await fetch("https://telegram-hub-mtproto-bridge.apiway.app/api/mtproto/"+target,{method,headers:{authorization:auth,"content-type":"application/json"},...(method==="GET"?{}:{body:JSON.stringify(payload)}),cache:"no-store",signal:AbortSignal.timeout(30000)});
+  const upstream=await fetch(new URL("/v1/mtproto/"+target,base),{method,headers:{"x-bridge-token":env.MTPROTO_BRIDGE_TOKEN,"content-type":"application/json"},...(method==="GET"?{}:{body:JSON.stringify(payload)}),cache:"no-store",signal:AbortSignal.timeout(30000)});
   const data=await upstream.text();
   return new Response(data,{status:upstream.status,headers:{"content-type":upstream.headers.get("content-type")||"application/json","cache-control":"no-store"}});
- }catch{return json({detail:"Không thể kết nối MTProto Bridge. Hãy xác minh email Apiway và xuất bản Bridge."},502)}
+ }catch{return json({detail:"Không thể kết nối MTProto Bridge. Kiểm tra trạng thái dịch vụ Bridge."},502)}
 }
 export default {
  async fetch(request:Request,env:Env,ctx:ExecutionContext):Promise<Response>{
   const url=new URL(request.url);
-  if(url.pathname.startsWith("/v1/mtproto/"))return mtprotoBridge(request);
+  if(url.pathname.startsWith("/v1/mtproto/"))return mtprotoBridge(request,env);
   if(url.pathname.startsWith("/telegram/")){const secret=request.headers.get("X-Telegram-Bot-Api-Secret-Token");if(secret!==env.TELEGRAM_WEBHOOK_SECRET)return json({error:"forbidden"},403);return api(env,request)}
   if(url.pathname.startsWith("/v1/")||url.pathname==="/health"||url.pathname==="/setup/admin"||url.pathname==="/setup/admin/password")return api(env,request);
   if(env.APP_ORIGIN&&url.origin!==env.APP_ORIGIN&&url.pathname.startsWith("/"))return json({error:"origin_not_allowed"},403);
