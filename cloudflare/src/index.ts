@@ -271,15 +271,16 @@ export class HubDatabase {
         const botToken = await decrypt(bot.token_enc, this.env.BOT_ENCRYPTION_KEY);
         const chatResponse = await fetch("https://api.telegram.org/bot" + botToken + "/getChat?chat_id=" + encodeURIComponent(chatId));
         const chatResult = await chatResponse.json() as any;
-        if (!chatResult.ok) return json({ detail: "Không tìm thấy Group/Channel. Hãy thêm bot vào chat và kiểm tra Chat ID. " + (chatResult.description || "") }, 400);
+        if (!chatResult.ok) return json({ detail: "Không tìm thấy chat. Với chat cá nhân, người dùng phải mở bot và bấm Start trước. " + (chatResult.description || "") }, 400);
         const chat = chatResult.result;
-        if (!["group", "supergroup", "channel"].includes(chat.type)) return json({ detail: "Chat được chọn không phải Group, Supergroup hoặc Channel." }, 400);
+        if (!["private", "group", "supergroup", "channel"].includes(chat.type)) return json({ detail: "Loại chat không được hỗ trợ." }, 400);
         const meResponse = await fetch("https://api.telegram.org/bot" + botToken + "/getMe");
         const meResult = await meResponse.json() as any;
         const memberResponse = await fetch("https://api.telegram.org/bot" + botToken + "/getChatMember?chat_id=" + encodeURIComponent(String(chat.id)) + "&user_id=" + encodeURIComponent(String(meResult.result.id)));
         const memberResult = await memberResponse.json() as any;
         const status = memberResult.result?.status;
-        if (!memberResult.ok || !["administrator", "creator"].includes(status)) return json({ detail: "Bot phải được thêm vào Group/Channel và cấp quyền quản trị trước khi kết nối." }, 403);
+        const permitted = chat.type === "private" ? status === "member" : ["administrator", "creator"].includes(status);
+        if (!memberResult.ok || !permitted) return json({ detail: chat.type === "private" ? "Người dùng phải bấm Start với bot trước khi kết nối Chat ID cá nhân." : "Bot phải được thêm vào Group/Channel và cấp quyền quản trị trước khi kết nối." }, 403);
         let inviteLink = chat.invite_link || null;
         if (!inviteLink && chat.type !== "channel") {
           const inviteResponse = await fetch("https://api.telegram.org/bot" + botToken + "/exportChatInviteLink?chat_id=" + encodeURIComponent(String(chat.id)), { method: "POST" });
