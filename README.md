@@ -39,7 +39,7 @@ Create a bot with @BotFather and add its token in Dashboard → Bots. Enabled bo
 - Database-backed admin accounts with admin/operator/viewer roles, bcrypt password hashes and revocable bearer JWT sessions.
 - TOTP two-factor enrollment and login enforcement for accounts with 2FA enabled.
 - Redis-backed login/recovery rate limits, progressive account lockout after repeated failed password/2FA attempts, and single-use password-reset links with hashed tokens and session revocation.
-- Password recovery email is sent only to a pre-verified recovery address configured for the admin account; SMTP must be configured before public release.
+- Password recovery email is sent only to a configured recovery address configured for the admin account; SMTP must be configured before public release.
 - Add, enable/disable and delete bots; bot tokens are encrypted at rest with Fernet.
 - Subscriber collection on /start and opt-out on /stop.
 - Immediate or scheduled campaigns through Celery/Redis, with media attachments, per-recipient delivery records, bounded retries, Telegram 429 backoff and blocked-user handling.
