@@ -9,6 +9,7 @@ const[data,setData]=useState({});
 const[err,setErr]=useState('');
 const[loading,setLoading]=useState(false);
 const[health,setHealth]=useState('checking');
+const[currentAdmin,setCurrentAdmin]=useState(null);
 const[lastUpdated,setLastUpdated]=useState(null);
 const[login,setLogin]=useState({username:'admin',password:''});
 const[otp,setOtp]=useState('');
@@ -46,12 +47,17 @@ a.click();
 a.remove();
 URL.revokeObjectURL(url)}catch(e){setErr(e.message)}}async function loadAdmins(){try{setAdmins(await req('/v1/admins'))}catch(e){setErr(e.message)}}async function load(){if(!token)return;
 setLoading(true);
-try{let keys=['dashboard','bots','users','campaigns','media','audit'];
-let vals=await Promise.all(keys.map(k=>req('/v1/'+k)));
-setData(Object.fromEntries(keys.map((k,i)=>[k,vals[i]])));
-setErr('');setLastUpdated(new Date())}catch(e){setErr(e.message)}finally{setLoading(false)}}
+const keys=['dashboard','bots','users','campaigns','media','audit'];
+try{
+const results=await Promise.allSettled(keys.map(k=>req('/v1/'+k)));
+const next={...data};const failed=[];
+results.forEach((result,i)=>{if(result.status==='fulfilled')next[keys[i]]=result.value;else failed.push(keys[i])});
+setData(next);setLastUpdated(new Date());
+setErr(failed.length?'Không tải được: '+failed.join(', ')+'. Hãy thử làm mới.':'');
+}catch(e){setErr(e.message)}finally{setLoading(false)}}
 async function checkHealth(){try{let r=await fetch(API+'/health');if(!r.ok)throw Error('API không phản hồi');let j=await r.json();setHealth(j.status==='ok'?'online':'offline')}catch(e){setHealth('offline')}}
-useEffect(()=>{load();checkHealth()},[token]);
+async function loadCurrentAdmin(){if(!token)return;try{setCurrentAdmin(await req('/v1/auth/me'))}catch{setCurrentAdmin(null)}}
+useEffect(()=>{load();checkHealth();loadCurrentAdmin()},[token]);
 useEffect(()=>{if(token&&page==='admins')loadAdmins()},[token,page]);
 async function signin(e){e.preventDefault();
 try{let j=await req('/v1/auth/login',{method:'POST',body:JSON.stringify({...login,otp_code:otp||null})});
@@ -293,7 +299,7 @@ await loadAdmins()})}>
 </select>
 <em>{x.totp_enabled?'2FA bật':'2FA tắt'}</em>{x.enabled&&<button onClick={()=>act(async()=>{await req('/v1/admins/'+x.id+'/disable',{method:'PATCH'});
 await loadAdmins()})}>Vô hiệu hóa</button>}</>}/>
-</>}<footer>Telegram Hub · API v1 · Đăng nhập: {login.username||'Quản trị viên'}</footer>
+</>}<footer>Telegram Hub · API v1 · Đăng nhập: {currentAdmin?.username||'Quản trị viên'}</footer>
 </main>
 </div>}
 function Rows({rows=[],render}){return <section className="panel rows">{rows.length?rows.map(x=>
