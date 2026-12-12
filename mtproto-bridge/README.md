@@ -1,29 +1,40 @@
 # Telegram Hub MTProto Bridge
 
-Node.js service for Telegram user-account MTProto operations. It is separate from the Cloudflare Worker because GramJS requires a persistent Node runtime and session storage.
+Node.js service for Telegram user-account MTProto operations. It is deployed separately from the Cloudflare Worker because GramJS requires a Node.js runtime and outbound Telegram connectivity.
+
+## Free deployment layout
+
+- Render Free Web Service runs this Node.js bridge from this repository's `mtproto-bridge` directory.
+- The free Render filesystem is ephemeral and the service can sleep after inactivity. Do not store Telegram sessions on the local filesystem.
+- The bridge encrypts the GramJS StringSession with AES-256-GCM and stores the ciphertext in the existing Cloudflare Durable Object SQLite database through the authenticated internal endpoint `/internal/mtproto/session`.
+- The same `TELEGRAM_BRIDGE_TOKEN` must be configured as the Cloudflare Worker secret `MTPROTO_BRIDGE_TOKEN`.
+- Keep `TELEGRAM_SESSION_KEY` stable. Changing it makes the previously stored encrypted session unreadable.
 
 ## Required environment
 
-- `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`: create at https://my.telegram.org.
-- `TELEGRAM_BRIDGE_TOKEN`: long random shared secret used only between the Worker and this service.
-- `TELEGRAM_SESSION_KEY`: long random encryption key for the persisted Telegram StringSession.
-- `SESSION_FILE`: optional, defaults to `/data/session.enc`.
+- `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`: Telegram application credentials from https://my.telegram.org.
+- `TELEGRAM_BRIDGE_TOKEN`: strong random shared secret used only between the Worker and this service.
+- `TELEGRAM_SESSION_KEY`: long random encryption key for the persisted Telegram StringSession. Render Blueprint generates this value.
+- `SESSION_STORE_URL`: set to `https://hub.ocodejs.studio/internal/mtproto/session`.
 - `PORT`: optional, defaults to `8788`.
 
-Mount a persistent volume at `/data`. The Telegram StringSession is AES-256-GCM encrypted at rest. Never expose this service publicly without HTTPS and a strong bridge token.
+The root-level `render.yaml` defines the free Render web service and prompts for the Telegram API credentials and bridge token. The Render service must be deployed from the connected GitHub repository and the `feature/cloudflare-workers-hub` branch.
 
-## Run
+Configure the Cloudflare Worker secrets:
+- `MTPROTO_BRIDGE_URL`: the HTTPS `onrender.com` URL assigned to the Render service.
+- `MTPROTO_BRIDGE_TOKEN`: exactly the same value as `TELEGRAM_BRIDGE_TOKEN`.
 
-```sh
-docker build -t telegram-hub-mtproto ./mtproto-bridge
-docker run -d --restart unless-stopped -p 8788:8788 -v telegram-hub-session:/data \
-  -e TELEGRAM_API_ID=... -e TELEGRAM_API_HASH=... \
-  -e TELEGRAM_BRIDGE_TOKEN=... -e TELEGRAM_SESSION_KEY=... \
-  telegram-hub-mtproto
-```
+The Render free service can sleep after 15 minutes without inbound traffic and may restart. Its first request after sleep can take about a minute. The session ciphertext remains in Cloudflare Durable Object storage across restarts.
 
-Configure the Worker secrets `MTPROTO_BRIDGE_URL` (HTTPS base URL) and `MTPROTO_BRIDGE_TOKEN` (same value as `TELEGRAM_BRIDGE_TOKEN`). The Worker validates the signed admin JWT before forwarding requests.
+## Local run
 
-Telegram itself chooses whether the login code is delivered in-app, by SMS, or through another supported method. Only the valid code issued for the current login attempt is accepted. Two-step verification is handled separately.
+Install dependencies in this directory, then run `npm start` with the required environment variables above.
 
-This service is single-account/single-session by design. Keep its persistent volume and encryption key backed up securely. Do not commit credentials or session files.
+## Security and behavior
+
+- The bridge requires the shared token on all `/v1/mtproto/*` endpoints.
+- Telegram session data is encrypted before it leaves the bridge.
+- Telegram itself chooses whether a login code is delivered in-app, by SMS, or through another supported method. Only the valid code issued for the current login attempt is accepted.
+- Two-step verification is handled separately.
+- This service is single-account/single-session by design.
+- Never commit Telegram credentials, bridge tokens, encryption keys, OTPs, passwords, or session data.
