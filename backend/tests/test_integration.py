@@ -158,25 +158,70 @@ def test_account_lockout_after_repeated_bad_passwords(client, monkeypatch):
     })
     assert valid.status_code == 401
 
-def test_password_recovery_is_single_use_and_revokes_sessions(client, monkeypatch):
+def test_password_recovery_requires_verified_email_and_revokes_sessions(client, monkeypatch):
     headers = login(client)
-    assert client.patch("/v1/auth/recovery-email", headers=headers,
-                        json={"email": "admin-recovery@example.com"}).status_code == 200
     delivered = {}
-    monkeypatch.setattr(auth_hardening, "send_recovery_email",
+    monkeypatch.setattr(auth_hardening, "send_recovery_email_verification",
                         lambda recipient, token: delivered.update({"recipient": recipient, "token": token}))
+    pending = client.post("/v1/auth/recovery-email/request", headers=headers,
+                          json={"email": "admin-recovery@example.com"})
+    assert pending.status_code == 200
+    assert delivered["recipient"] == "admin-recovery@example.com"
+    # Pending, unverified addresses cannot receive password reset links.
+    client.post("/v1/auth/password-reset/request", json={"username_or_email": "admin"})
+    assert client.post("/v1/auth/recovery-email/verify", headers=headers,
+                       json={"token": "invalid-verification-token-value-123456"}).status_code == 400
+    verified = client.post("/v1/auth/recovery-email/verify", headers=headers,
+                           json={"token": delivered["token"]})
+    assert verified.status_code == 200
+    assert verified.json()["verified"] is True
+    # The verification token is single-use.
+    assert client.post("/v1/auth/recovery-email/verify", headers=headers,
+                       json={"token": delivered["token"]}).status_code == 400
+    monkeypatch.setattr(auth_hardening, "send_recovery_email",
+                        lambda recipient, token: delivered.update({"reset_recipient": recipient, "reset_token": token}))
     requested = client.post("/v1/auth/password-reset/request",
                             json={"username_or_email": "admin"})
     assert requested.status_code == 200
-    assert delivered["recipient"] == "admin-recovery@example.com"
-    token = delivered["token"]
+    assert delivered["reset_recipient"] == "admin-recovery@example.com"
     reset = client.post("/v1/auth/password-reset/confirm",
-                        json={"token": token, "new_password": "new-secure-password-456"})
+                        json={"token": delivered["reset_token"], "new_password": "new-secure-password-456"})
     assert reset.status_code == 200
     assert client.get("/v1/auth/me", headers=headers).status_code == 401
     reused = client.post("/v1/auth/password-reset/confirm",
-                         json={"token": token, "new_password": "another-secure-password-789"})
+                         json={"token": delivered["reset_token"], "new_password": "another-secure-password-789"})
     assert reused.status_code == 400
     assert client.post("/v1/auth/login", json={
         "username": "admin", "password": "new-secure-password-456"
+    }).status_code == 200
+
+def test_2fa_backup_code_is_single_use_and_regeneration_revokes_old_codes(client):
+    headers = login(client)
+    setup = client.post("/v1/auth/2fa/setup", headers=headers)
+    secret = setup.json()["secret"]
+    enabled = client.post("/v1/auth/2fa/enable", headers=headers,
+                          json={"code": pyotp.TOTP(secret).now()})
+    assert enabled.status_code == 200
+    codes = enabled.json()["backup_codes"]
+    assert len(codes) == main.settings.two_factor_backup_code_count
+    assert len(set(codes)) == len(codes)
+    # A backup code is accepted as the second factor and consumed on successful login.
+    first_login = client.post("/v1/auth/login", json={
+        "username": "admin", "password": "test-password-that-is-long", "otp_code": codes[0]
+    })
+    assert first_login.status_code == 200
+    assert client.post("/v1/auth/login", json={
+        "username": "admin", "password": "test-password-that-is-long", "otp_code": codes[0]
+    }).status_code == 401
+    # Generate a fresh set with TOTP; all previously issued codes become invalid.
+    regenerated = client.post("/v1/auth/2fa/backup-codes/regenerate", headers=headers,
+                              json={"code": pyotp.TOTP(secret).now()})
+    assert regenerated.status_code == 200
+    new_codes = regenerated.json()["backup_codes"]
+    assert codes[1] not in new_codes
+    assert client.post("/v1/auth/login", json={
+        "username": "admin", "password": "test-password-that-is-long", "otp_code": codes[1]
+    }).status_code == 401
+    assert client.post("/v1/auth/login", json={
+        "username": "admin", "password": "test-password-that-is-long", "otp_code": new_codes[0]
     }).status_code == 200
