@@ -237,3 +237,9 @@ def test_2fa_backup_code_is_single_use_and_regeneration_revokes_old_codes(client
     assert client.post("/v1/auth/login", json={
         "username": "admin", "password": "test-password-that-is-long", "otp_code": new_codes[0]
     }).status_code == 200
+    # A remaining backup code can also be used to disable 2FA from an admin session.
+    disabled = client.post("/v1/auth/2fa/disable", headers=headers, json={"code": new_codes[1]})
+    assert disabled.status_code == 200
+    assert client.post("/v1/auth/login", json={
+        "username": "admin", "password": "test-password-that-is-long"
+    }).status_code == 200
