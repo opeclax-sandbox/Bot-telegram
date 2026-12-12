@@ -1,3 +1,6 @@
+import { TelegramClient } from "telegram";
+import { StringSession } from "telegram/sessions";
+import { Api } from "telegram";
 export interface Env {
   HUB_DB: DurableObjectNamespace;
   MEDIA: R2Bucket;
@@ -8,6 +11,8 @@ export interface Env {
   BOOTSTRAP_KEY: string;
   TELEGRAM_WEBHOOK_SECRET: string;
   APP_ORIGIN?: string;
+  MTProto_API_ID?: string;
+  MTProto_API_HASH?: string;
 }
 type CampaignJob = { campaignId: number; botId: number; userId: number; telegramId: number; message: string; mediaId?: string };
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
@@ -50,6 +55,7 @@ export class HubDatabase {
         "CREATE TABLE IF NOT EXISTS deliveries(campaign_id INTEGER, user_id INTEGER, status TEXT DEFAULT 'pending', error TEXT, PRIMARY KEY(campaign_id, user_id))",
         "CREATE TABLE IF NOT EXISTS telegram_chats(id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER NOT NULL, chat_id TEXT NOT NULL, title TEXT NOT NULL, username TEXT, chat_type TEXT NOT NULL, invite_link TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(bot_id,chat_id))",
         "CREATE TABLE IF NOT EXISTS ai_workflows(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, trigger_type TEXT NOT NULL, instruction TEXT NOT NULL, status TEXT DEFAULT 'draft', created_by TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS mtproto_account(id INTEGER PRIMARY KEY CHECK(id=1), phone TEXT, session_enc TEXT, pending_phone TEXT, pending_hash_enc TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, detail TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
       ];
       for (const statement of statements) sql.exec(statement);
