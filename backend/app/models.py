@@ -20,7 +20,7 @@ class BotUser(Base):
 class Campaign(Base):
  __tablename__='campaigns'
  id:Mapped[int]=mapped_column(primary_key=True)
- bot_id:Mapped[int]=mapped_column(ForeignKey('bots.id'))
+ bot_id:Mapped[int]=mapped_column(ForeignKey('bots.id',ondelete='CASCADE'))
  title:Mapped[str]=mapped_column(String(180))
  message:Mapped[str]=mapped_column(Text)
  status:Mapped[str]=mapped_column(String(20),default='queued')
