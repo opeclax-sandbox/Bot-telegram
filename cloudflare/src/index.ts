@@ -13,6 +13,8 @@ export interface Env {
   APP_ORIGIN?: string;
   MTProto_API_ID?: string;
   MTProto_API_HASH?: string;
+  MTPROTO_BRIDGE_URL?: string;
+  MTPROTO_BRIDGE_TOKEN?: string;
 }
 type CampaignJob = { campaignId: number; botId: number; userId: number; telegramId: number; message: string; mediaId?: string };
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
