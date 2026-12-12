@@ -13,11 +13,11 @@ from aiogram.exceptions import TelegramAPIError
 
 from .config import settings
 from .db import get_db, SessionLocal
-from .models import AdminUser, Bot, BotUser, Campaign, Media, AuditLog
+from .models import AdminUser, Bot, BotUser, Campaign, Media, AuditLog, TwoFactorBackupCode
 from .schemas import LoginIn, AdminIn, OtpIn, BotIn, CampaignIn, RecoveryEmailIn
 from .security import current_admin, require_roles, issue_token, encrypt_secret, decrypt_secret, hash_password, verify_password
 from .tasks import send_campaign
-from .auth_hardening import router as auth_hardening_router, enforce_login_limits, record_login_failure
+from .auth_hardening import router as auth_hardening_router, enforce_login_limits, record_login_failure, consume_backup_code, generate_backup_codes
 
 app = FastAPI(title=settings.app_name, version="1.2.0")
 app.include_router(auth_hardening_router)
@@ -76,7 +76,9 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
         record_login_failure(user, db)
         raise HTTPException(401, "Sai tài khoản hoặc mật khẩu")
     if user.totp_enabled:
-        if not data.otp_code or not user.totp_secret or not pyotp.TOTP(decrypt_secret(user.totp_secret)).verify(data.otp_code, valid_window=1):
+        totp_ok = bool(data.otp_code and user.totp_secret and pyotp.TOTP(decrypt_secret(user.totp_secret)).verify(data.otp_code, valid_window=1))
+        backup_ok = False if totp_ok else consume_backup_code(user, data.otp_code, db)
+        if not (totp_ok or backup_ok):
             record_login_failure(user, db)
             raise HTTPException(401, "Sai tài khoản hoặc mật khẩu")
     user.failed_login_attempts = 0
@@ -89,13 +91,12 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
 def auth_me(admin=Depends(current_admin)):
     return admin
 
-@app.patch("/v1/auth/recovery-email")
-def set_recovery_email(data: RecoveryEmailIn, admin=Depends(current_admin), db: Session = Depends(get_db)):
+@app.get("/v1/auth/recovery-email/status")
+def recovery_email_status(admin=Depends(current_admin), db: Session = Depends(get_db)):
     user = db.get(AdminUser, admin["id"])
-    user.recovery_email = str(data.email)
-    db.commit()
-    audit(db, "auth.recovery_email_updated", user.username, admin["username"])
-    return {"recovery_email": user.recovery_email}
+    return {"email": user.recovery_email, "verified": user.recovery_email_verified,
+            "pending_email": user.pending_recovery_email}
+
 
 @app.post("/v1/auth/2fa/setup")
 def setup_2fa(admin=Depends(current_admin), db: Session = Depends(get_db)):
@@ -114,20 +115,41 @@ def enable_2fa(data: OtpIn, admin=Depends(current_admin), db: Session = Depends(
     if not user.totp_secret or not pyotp.TOTP(decrypt_secret(user.totp_secret)).verify(data.code, valid_window=1):
         raise HTTPException(400, "Mã 2FA không hợp lệ")
     user.totp_enabled = True
+    codes = generate_backup_codes(db, user.id, settings.two_factor_backup_code_count)
     db.commit()
     audit(db, "auth.2fa_enabled", user.username, admin["username"])
-    return {"enabled": True}
+    return {"enabled": True, "backup_codes": codes,
+            "warning": "Mỗi mã chỉ dùng một lần. Hãy lưu bộ mã ngay; chúng sẽ không hiển thị lại."}
 
 @app.post("/v1/auth/2fa/disable")
 def disable_2fa(data: OtpIn, admin=Depends(require_roles("admin")), db: Session = Depends(get_db)):
     user = db.get(AdminUser, admin["id"])
-    if not user.totp_secret or not pyotp.TOTP(decrypt_secret(user.totp_secret)).verify(data.code, valid_window=1):
-        raise HTTPException(400, "Mã 2FA không hợp lệ")
+    totp_ok = bool(user.totp_secret and pyotp.TOTP(decrypt_secret(user.totp_secret)).verify(data.code, valid_window=1))
+    backup_ok = False if totp_ok else consume_backup_code(user, data.code, db)
+    if not (totp_ok or backup_ok):
+        raise HTTPException(400, "Mã 2FA hoặc mã dự phòng không hợp lệ")
     user.totp_enabled = False
     user.totp_secret = None
+    db.query(TwoFactorBackupCode).filter(TwoFactorBackupCode.admin_id == user.id).delete()
     db.commit()
     audit(db, "auth.2fa_disabled", user.username, admin["username"])
     return {"enabled": False}
+
+@app.post("/v1/auth/2fa/backup-codes/regenerate")
+def regenerate_2fa_backup_codes(data: OtpIn, admin=Depends(current_admin), db: Session = Depends(get_db)):
+    user = db.get(AdminUser, admin["id"])
+    if not user.totp_enabled or not user.totp_secret or not pyotp.TOTP(decrypt_secret(user.totp_secret)).verify(data.code, valid_window=1):
+        raise HTTPException(400, "Cần mã Authenticator hiện tại để tạo lại mã dự phòng")
+    codes = generate_backup_codes(db, user.id, settings.two_factor_backup_code_count)
+    db.commit()
+    audit(db, "auth.2fa_backup_codes_regenerated", user.username, admin["username"])
+    return {"backup_codes": codes, "warning": "Các mã cũ đã bị thu hồi. Mỗi mã mới chỉ dùng một lần."}
+
+@app.get("/v1/auth/2fa/status")
+def two_factor_status(admin=Depends(current_admin), db: Session = Depends(get_db)):
+    user = db.get(AdminUser, admin["id"])
+    remaining = db.query(TwoFactorBackupCode).filter(TwoFactorBackupCode.admin_id == user.id).count()
+    return {"enabled": user.totp_enabled, "backup_codes_remaining": remaining}
 
 @app.get("/v1/admins", dependencies=[Depends(require_roles("admin"))])
 def list_admins(db: Session = Depends(get_db)):
