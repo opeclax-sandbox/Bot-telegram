@@ -103,6 +103,7 @@ export class HubDatabase {
         "CREATE TABLE IF NOT EXISTS video_catalog_items(source_id TEXT NOT NULL,message_id TEXT NOT NULL,source_name TEXT,title TEXT,date TEXT,duration_seconds INTEGER,size_bytes INTEGER,telegram_url TEXT,playback_url TEXT,rights_verified INTEGER DEFAULT 0,PRIMARY KEY(source_id,message_id))",
         "CREATE TABLE IF NOT EXISTS developer_api_keys(id TEXT PRIMARY KEY,name TEXT NOT NULL,key_hash TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP,last_used_at TEXT,revoked INTEGER DEFAULT 0)",
         "CREATE TABLE IF NOT EXISTS video_source_cursors(source_id TEXT PRIMARY KEY,next_offset_id INTEGER,has_more INTEGER DEFAULT 0,scanned_messages INTEGER DEFAULT 0,accessible INTEGER DEFAULT 1,error TEXT,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS video_archive_jobs(id TEXT PRIMARY KEY,source_id TEXT NOT NULL,message_id TEXT NOT NULL,filename TEXT NOT NULL,object_key TEXT NOT NULL,content_type TEXT NOT NULL,size_bytes INTEGER NOT NULL,status TEXT NOT NULL,progress INTEGER DEFAULT 0,error TEXT,created_by TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, detail TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
       ];
       for (const statement of statements) sql.exec(statement);
@@ -174,6 +175,39 @@ export class HubDatabase {
         if (!user || await derive(body.password || "", unb64(user.salt)) !== user.password_hash) return json({ detail: "Sai tài khoản hoặc mật khẩu" }, 401);
         const accessToken = await token({ sub: user.username, role: user.role, exp: Math.floor(Date.now() / 1000) + 86400 }, this.env.JWT_SECRET);
         return json({ access_token: accessToken, token_type: "bearer", role: user.role });
+      }
+
+      const publicVideoMatch = path.match(/^\/public\/video\/([0-9a-f-]{36})$/i);
+      if (publicVideoMatch && (request.method === "GET" || request.method === "HEAD")) {
+        const job = this.rows("SELECT j.object_key,j.content_type,j.filename,j.size_bytes,j.source_id,j.message_id FROM video_archive_jobs j JOIN video_sources s ON s.source_id=j.source_id JOIN video_catalog_items v ON v.source_id=j.source_id AND v.message_id=j.message_id WHERE j.id=? AND j.status='completed' AND s.enabled=1 AND s.rights_verified=1 AND v.rights_verified=1 AND v.playback_url IS NOT NULL", publicVideoMatch[1])[0];
+        if (!job) return json({ detail: "Video không tồn tại hoặc quyền phát đã bị thu hồi." }, 404);
+        const rangeHeader = request.headers.get("range");
+        let object:any;
+        let status = 200;
+        const headers = new Headers({
+          "content-type": job.content_type || "application/octet-stream",
+          "content-disposition": 'inline; filename="' + String(job.filename).replace(/["\\\\\r\n]/g, "_") + '"',
+          "accept-ranges": "bytes",
+          "cache-control": "private, max-age=300",
+          "x-content-type-options": "nosniff"
+        });
+        if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
+          const [startText,endText] = rangeHeader.slice(6).split("-");
+          const start = startText ? Number(startText) : Math.max(0, job.size_bytes - Number(endText));
+          const end = startText ? Math.min(job.size_bytes - 1, endText ? Number(endText) : job.size_bytes - 1) : job.size_bytes - 1;
+          if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || start >= job.size_bytes) return new Response(null,{status:416,headers:{"content-range":"bytes */"+job.size_bytes}});
+          const length = end - start + 1;
+          object = await this.env.MEDIA.get(job.object_key,{range:{offset:start,length}});
+          if (!object) return json({detail:"Archived object not found"},404);
+          headers.set("content-range","bytes "+start+"-"+end+"/"+job.size_bytes);
+          headers.set("content-length",String(length));
+          status = 206;
+        } else {
+          object = await this.env.MEDIA.get(job.object_key);
+          if (!object) return json({detail:"Archived object not found"},404);
+          headers.set("content-length",String(job.size_bytes));
+        }
+        return new Response(request.method === "HEAD" ? null : object.body,{status,headers});
       }
 
       if (path.startsWith("/external/v1/")) {
@@ -554,6 +588,47 @@ export class HubDatabase {
           return { source_id: source.id, source_name: source.name, accessible: cursor ? !!cursor.accessible : true, items: items.map((item:any) => ({ ...item, id: item.source_id + ":" + item.message_id, playback: "telegram" })), has_more: cursor ? !!cursor.has_more : false, next_offset_id: cursor?.next_offset_id || null, scanned_messages: cursor?.scanned_messages || 0, error: cursor?.error || null };
         });
         return json({ ok: true, sources: catalog, total: catalog.reduce((n:number,x:any) => n + x.items.length, 0), page_size: result.page_size || 100 });
+      }
+
+      if (path === "/v1/video-archive/jobs" && request.method === "GET") {
+        if (role !== "admin") return json({detail:"Admin role required"},403);
+        return json(this.rows("SELECT id,source_id,message_id,filename,content_type,size_bytes,status,progress,error,created_by,created_at,updated_at FROM video_archive_jobs ORDER BY created_at DESC LIMIT 100"));
+      }
+      if (path === "/v1/video-archive/upload" && request.method === "POST") {
+        if (role !== "admin") return json({detail:"Chỉ admin mới được tải video lên kho lưu trữ."},403);
+        const form = await request.formData();
+        const sourceId = String(form.get("source_id") || "");
+        const messageId = String(form.get("message_id") || "");
+        const rightsConfirmed = form.get("rights_confirmed") === "true";
+        const file = form.get("file");
+        if (!rightsConfirmed) return json({detail:"Cần xác nhận có quyền lưu trữ video."},400);
+        if (!(file instanceof File)) return json({detail:"Thiếu tệp video."},400);
+        if (!sourceId || !/^\d+$/.test(messageId)) return json({detail:"Chọn nguồn và video Telegram hợp lệ."},400);
+        if (file.size <= 0 || file.size > 95 * 1024 * 1024) return json({detail:"Mỗi tệp tối đa 95 MB ở chế độ tải lên trực tiếp."},413);
+        const allowedTypes = new Set(["video/mp4","video/webm","video/quicktime","video/ogg"]);
+        const ext = file.name.toLowerCase().split(".").pop() || "";
+        const allowedExt = new Set(["mp4","m4v","mov","webm","ogv"]);
+        if (!allowedTypes.has(file.type) || !allowedExt.has(ext)) return json({detail:"Chỉ nhận video MP4, M4V, MOV, WebM hoặc OGV."},400);
+        const source = this.rows("SELECT source_id FROM video_sources WHERE source_id=? AND enabled=1 AND rights_verified=1",sourceId)[0];
+        if (!source) return json({detail:"Nguồn đang tắt hoặc chưa được admin xác nhận quyền lưu trữ."},403);
+        const video = this.rows("SELECT source_id,message_id FROM video_catalog_items WHERE source_id=? AND message_id=?",sourceId,messageId)[0];
+        if (!video) return json({detail:"Không tìm thấy video trong danh mục. Hãy đồng bộ danh mục trước."},404);
+        const id = crypto.randomUUID();
+        const objectKey = "licensed-videos/"+sourceId.replace(/[^0-9-]/g,"")+"/"+id+"."+ext;
+        const contentType = file.type || "application/octet-stream";
+        this.state.storage.sql.exec("INSERT INTO video_archive_jobs(id,source_id,message_id,filename,object_key,content_type,size_bytes,status,progress,created_by) VALUES(?,?,?,?,?,?,?,'queued',0,?)",id,sourceId,messageId,file.name,objectKey,contentType,file.size,String(claims.sub||"admin"));
+        try {
+          this.state.storage.sql.exec("UPDATE video_archive_jobs SET status='uploading',progress=10,updated_at=CURRENT_TIMESTAMP WHERE id=?",id);
+          await this.env.MEDIA.put(objectKey,file.stream(),{httpMetadata:{contentType,contentDisposition:'inline; filename="'+file.name.replace(/["\\\\\r\n]/g,"_")+'"'},customMetadata:{archiveJobId:id,sourceId,messageId,rightsConfirmed:"true"}});
+          const playbackUrl = new URL("/public/video/"+id,request.url).toString();
+          this.state.storage.sql.exec("UPDATE video_archive_jobs SET status='completed',progress=100,updated_at=CURRENT_TIMESTAMP WHERE id=?",id);
+          this.state.storage.sql.exec("UPDATE video_catalog_items SET playback_url=?,rights_verified=1 WHERE source_id=? AND message_id=?",playbackUrl,sourceId,messageId);
+          this.rows("INSERT INTO audit(action,detail) VALUES('video.archive_uploaded',?)",JSON.stringify({job_id:id,source_id:sourceId,message_id:messageId,size_bytes:file.size,admin:claims.sub}));
+          return json({id,source_id:sourceId,message_id:messageId,filename:file.name,size_bytes:file.size,status:"completed",progress:100,playback_url:playbackUrl},201);
+        } catch (error:any) {
+          this.state.storage.sql.exec("UPDATE video_archive_jobs SET status='failed',error=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",String(error?.message||"R2 upload failed").slice(0,500),id);
+          return json({detail:"Không thể lưu video vào R2: "+String(error?.message||"upload failed"),job_id:id},502);
+        }
       }
 
       if (path === "/v1/audit") return json(this.rows("SELECT * FROM audit ORDER BY id DESC LIMIT 200"));
