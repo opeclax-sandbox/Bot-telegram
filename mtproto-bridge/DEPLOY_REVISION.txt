@@ -1,0 +1,6 @@
+Render deployment marker
+
+This file is intentionally placed inside mtproto-bridge so a new commit on the configured Render branch can trigger its existing autoDeploy integration.
+
+Required bridge implementation: cd3675fc42fb9b215cd5bafd1d8d7094660d8bc6
+Required dashboard implementation: 5c9b0780082181d9d6dc6bfd52a8f7c60025da92
