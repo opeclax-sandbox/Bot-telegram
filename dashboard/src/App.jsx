@@ -39,6 +39,9 @@ const[mtprotoStatus,setMtprotoStatus]=useState({authorized:false,chats:[]});
 const[mtprotoMessage,setMtprotoMessage]=useState('');
 const[mtprotoBusy,setMtprotoBusy]=useState(false);
 const[mtprotoQrLink,setMtprotoQrLink]=useState('');
+const[videoSources,setVideoSources]=useState([]);
+const[videoCatalog,setVideoCatalog]=useState({sources:[],total:0});
+const[videoBusy,setVideoBusy]=useState(false);
 const[workflowForm,setWorkflowForm]=useState({name:'',trigger:'new_subscriber',instruction:''});
 const[workflowOutput,setWorkflowOutput]=useState({});
 const[workflows,setWorkflows]=useState([]);
@@ -74,6 +77,9 @@ useEffect(()=>{load();checkHealth();loadCurrentAdmin()},[token]);
 useEffect(()=>{if(token&&page==='chats')runMtproto('status')},[token,page]);
 useEffect(()=>{if(!token||page!=='chats'||(mtprotoPhase!=='qr'&&mtprotoPhase!=='password'))return;const timer=setInterval(()=>runMtproto('auth/qr/status'),3000);return()=>clearInterval(timer)},[token,page,mtprotoPhase]);
 useEffect(()=>{if(token&&page==='admins')loadAdmins()},[token,page]);
+useEffect(()=>{if(token&&page==='videos'){loadVideoSources();}},[token,page]);
+async function loadVideoSources(){try{setVideoSources(await req('/v1/video-sources'));}catch(e){setErr(e.message)}}
+async function syncVideoCatalog(){setVideoBusy(true);try{const result=await req('/v1/video-catalog');setVideoCatalog(result);setErr('');}catch(e){setErr(e.message)}finally{setVideoBusy(false)}}
 async function signin(e){e.preventDefault();
 try{let j=await req('/v1/auth/login',{method:'POST',body:JSON.stringify({...login,otp_code:otp||null})});
 localStorage.setItem('hub_token',j.access_token);
@@ -151,7 +157,7 @@ if(!token)return <main className="login">
 <small>Tài khoản quản trị được khởi tạo an toàn qua Cloudflare.</small>
 </section>}
 </main>;
-let nav=[['dashboard','Tổng quan'],['bots','Bots'],['chats','Groups & Channels'],['users','Người dùng'],['campaigns','Chiến dịch'],['media','Media'],['workflows','AI Workflow'],['profile','Hồ sơ cá nhân'],['audit','Nhật ký'],['admins','Quản trị']];
+let nav=[['dashboard','Tổng quan'],['bots','Bots'],['chats','Groups & Channels'],['users','Người dùng'],['campaigns','Chiến dịch'],['media','Media'],['workflows','AI Workflow'],['videos','Video Hub'],['profile','Hồ sơ cá nhân'],['audit','Nhật ký'],['admins','Quản trị']];
 return <div className="app">
 {menuOpen&&<button className="menu-scrim" aria-label="Đóng menu" onClick={()=>setMenuOpen(false)}/>}
 <aside className={menuOpen?'navigation open':'navigation'} aria-label="Menu điều hướng">
