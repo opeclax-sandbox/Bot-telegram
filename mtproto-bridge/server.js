@@ -1,6 +1,5 @@
 import express from "express";
 import crypto from "node:crypto";
-import fs from "node:fs/promises";
 import { TelegramClient, Api } from "telegram";
 import { StringSession } from "telegram/sessions";
 import { errors } from "telegram";
@@ -10,9 +9,9 @@ app.disable("x-powered-by");
 app.use(express.json({ limit: "64kb" }));
 const { TELEGRAM_API_ID, TELEGRAM_API_HASH, TELEGRAM_BRIDGE_TOKEN, TELEGRAM_SESSION_KEY } = process.env;
 const apiId = Number(TELEGRAM_API_ID);
-const sessionFile = process.env.SESSION_FILE || "/data/session.enc";
-if (!apiId || !TELEGRAM_API_HASH || !TELEGRAM_BRIDGE_TOKEN || !TELEGRAM_SESSION_KEY) {
-  throw new Error("Missing TELEGRAM_API_ID, TELEGRAM_API_HASH, TELEGRAM_BRIDGE_TOKEN or TELEGRAM_SESSION_KEY");
+const sessionStoreUrl = process.env.SESSION_STORE_URL;
+if (!apiId || !TELEGRAM_API_HASH || !TELEGRAM_BRIDGE_TOKEN || !TELEGRAM_SESSION_KEY || !sessionStoreUrl) {
+  throw new Error("Missing Telegram API credentials, bridge token, session encryption key or SESSION_STORE_URL");
 }
 const key = crypto.createHash("sha256").update(TELEGRAM_SESSION_KEY).digest();
 let client;
@@ -32,11 +31,19 @@ function unseal(value) {
   decipher.setAuthTag(data.subarray(12, 28));
   return JSON.parse(Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString("utf8"));
 }
+async function sessionStore(method, value) {
+  const response = await fetch(sessionStoreUrl, {
+    method,
+    headers: { "x-bridge-token": TELEGRAM_BRIDGE_TOKEN, "content-type": "application/json" },
+    ...(method === "PUT" ? { body: JSON.stringify({ value }) } : {}),
+    signal: AbortSignal.timeout(15000),
+    cache: "no-store"
+  });
+  if (!response.ok) throw new Error("Persistent Telegram session store failed (" + response.status + ")");
+  return method === "GET" ? response.json() : null;
+}
 async function persist() {
-  await fs.mkdir(new URL(".", "file://" + sessionFile).pathname, { recursive: true }).catch(() => {});
-  const tmp = sessionFile + ".tmp";
-  await fs.writeFile(tmp, seal({ session: client?.session?.save() || "", phone }), { mode: 0o600 });
-  await fs.rename(tmp, sessionFile);
+  await sessionStore("PUT", seal({ session: client?.session?.save() || "", phone }));
 }
 async function createClient(session = "") {
   const c = new TelegramClient(new StringSession(session), apiId, TELEGRAM_API_HASH, { connectionRetries: 5, useWSS: false });
@@ -45,12 +52,13 @@ async function createClient(session = "") {
 }
 async function ensureClient() {
   if (client) return client;
-  try {
-    const saved = unseal(await fs.readFile(sessionFile, "utf8"));
+  const stored = await sessionStore("GET");
+  if (stored?.value) {
+    const saved = unseal(stored.value);
     phone = saved.phone || "";
     client = await createClient(saved.session || "");
     authorized = await client.checkAuthorization();
-  } catch {
+  } else {
     client = await createClient("");
     authorized = false;
   }
@@ -110,7 +118,7 @@ app.post("/v1/mtproto/auth/logout", async (_req, res) => {
     if (client && authorized) await client.logOut();
     client = await createClient("");
     authorized = false; phone = ""; phoneCodeHash = "";
-    await fs.rm(sessionFile, { force: true });
+    await sessionStore("DELETE");
     res.json({ ok: true });
   } catch (e) { res.status(502).json({ detail: e.message }); }
 });
