@@ -43,9 +43,7 @@ try{let keys=['dashboard','bots','users','campaigns','media','audit'];
 let vals=await Promise.all(keys.map(k=>req('/v1/'+k)));
 setData(Object.fromEntries(keys.map((k,i)=>[k,vals[i]])));
 setErr('')}catch(e){setErr(e.message)}}useEffect(()=>{load()},[token]);
-useEffect(()=>{if(token&&page==='admins'){loadAdmins();
-req('/v1/auth/recovery-email/status').then(setRecoveryStatus).catch(e=>setErr(e.message));
-req('/v1/auth/2fa/status').then(setTwofaStatus).catch(e=>setErr(e.message))}},[token,page]);
+useEffect(()=>{if(token&&page==='admins')loadAdmins()},[token,page]);
 async function signin(e){e.preventDefault();
 try{let j=await req('/v1/auth/login',{method:'POST',body:JSON.stringify({...login,otp_code:otp||null})});
 localStorage.setItem('hub_token',j.access_token);
@@ -67,9 +65,9 @@ if(!token)return <main className="login">
 <h1>Telegram Hub</h1>
 <p>Đăng nhập quản trị</p>{err&&<p className="error">{err}</p>}<input placeholder="Tài khoản" value={login.username} onChange={e=>setLogin({...login,username:e.target.value})}/>
 <input type="password" placeholder="Mật khẩu" value={login.password} onChange={e=>setLogin({...login,password:e.target.value})}/>
-<input inputMode="numeric" placeholder="Mã Authenticator hoặc mã dự phòng 2FA" value={otp} onChange={e=>setOtp(e.target.value)}/>
+
 <button>Đăng nhập</button>
-<small>Thiết lập ADMIN_PASSWORD trong .env trước khi chạy.</small>
+<small>Tài khoản quản trị được khởi tạo an toàn qua Cloudflare bootstrap.</small>
 </form>
 <section className="panel">
 <h3>Khôi phục mật khẩu</h3>{resetToken?<form onSubmit={confirmPasswordReset}>
