@@ -7,14 +7,14 @@ from sqlalchemy.orm import Session
 from aiogram import Bot as TgBot
 from aiogram.exceptions import TelegramAPIError
 from .config import settings
-from .db import Base,engine,get_db
+from .db import get_db
 from .models import Bot,BotUser,Campaign,Media,AuditLog
 from .schemas import LoginIn,BotIn,CampaignIn
 from .security import current_admin,issue_token,encrypt_secret
 from .tasks import send_campaign
 app=FastAPI(title=settings.app_name,version='1.0.0')
 app.add_middleware(CORSMiddleware,allow_origins=[x.strip() for x in settings.cors_origins.split(',')],allow_credentials=True,allow_methods=['*'],allow_headers=['*'])
-Base.metadata.create_all(bind=engine); Path(settings.media_dir).mkdir(parents=True,exist_ok=True)
+Path(settings.media_dir).mkdir(parents=True,exist_ok=True)
 def audit(db,action,detail=''): db.add(AuditLog(action=action,detail=detail)); db.commit()
 @app.get('/health')
 def health(): return {'status':'ok'}
