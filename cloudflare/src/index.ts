@@ -104,6 +104,20 @@ export class HubDatabase {
       if (path.startsWith("/v1/") && !claims) return json({ detail: "Unauthorized" }, 401);
       if (path === "/v1/auth/me") return json({ username: claims.sub, role });
 
+      if (path === "/v1/auth/password/change" && request.method === "POST") {
+        const body = await request.json() as any;
+        const currentPassword = String(body.current_password || "");
+        const newPassword = String(body.new_password || "");
+        if (newPassword.length < 8) return json({ detail: "Mật khẩu mới phải có ít nhất 8 ký tự" }, 400);
+        const user = this.rows("SELECT id,password_hash,salt FROM admins WHERE username=? AND enabled=1", claims.sub)[0];
+        if (!user || await derive(currentPassword, unb64(user.salt)) !== user.password_hash) return json({ detail: "Mật khẩu hiện tại không chính xác" }, 401);
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const passwordHash = await derive(newPassword, salt);
+        this.state.storage.sql.exec("UPDATE admins SET password_hash=?,salt=? WHERE id=?", passwordHash, b64(salt), user.id);
+        this.rows("INSERT INTO audit(action,detail) VALUES('admin.password_changed',?)", claims.sub);
+        return json({ ok: true, message: "Đã đổi mật khẩu thành công." });
+      }
+
       if (path === "/v1/dashboard") return json({
         bots: this.rows("SELECT COUNT(*) AS n FROM bots")[0].n,
         users: this.rows("SELECT COUNT(*) AS n FROM users")[0].n,
