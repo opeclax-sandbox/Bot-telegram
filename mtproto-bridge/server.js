@@ -268,7 +268,7 @@ app.get("/v1/mtproto/catalog", async (req, res) => {
         });
         const oldest=messages.length?messages[messages.length-1]:null;
         results.push({source_id:source.id,source_name:source.name,accessible:true,items,has_more:messages.length===limit,next_offset_id:oldest?.id||null,scanned_messages:messages.length});
-      } catch(error) { results.push({source_id:source.id,source_name:source.name,accessible:true,items:[],has_more:false,next_offset_id:null,error:error.message}); }
+      } catch(error) { results.push({source_id:source.id,source_name:source.name,accessible:true,items:[],has_more:offsetId>0,next_offset_id:offsetId>0?offsetId:null,scanned_messages:0,error:error.message}); }
     }
     res.set("Cache-Control","no-store");
     res.json({ok:true,sources:results,total:results.reduce((n,x)=>n+x.items.length,0),page_size:limit});
