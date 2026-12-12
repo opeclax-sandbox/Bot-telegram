@@ -38,6 +38,7 @@ const[mtprotoPhase,setMtprotoPhase]=useState('phone');
 const[mtprotoStatus,setMtprotoStatus]=useState({authorized:false,chats:[]});
 const[mtprotoMessage,setMtprotoMessage]=useState('');
 const[mtprotoBusy,setMtprotoBusy]=useState(false);
+const[mtprotoQrLink,setMtprotoQrLink]=useState('');
 const[workflowForm,setWorkflowForm]=useState({name:'',trigger:'new_subscriber',instruction:''});
 const[workflowOutput,setWorkflowOutput]=useState({});
 const[workflows,setWorkflows]=useState([]);
@@ -71,6 +72,7 @@ async function checkHealth(){try{let r=await fetch(API+'/health');if(!r.ok)throw
 async function loadCurrentAdmin(){if(!token)return;try{setCurrentAdmin(await req('/v1/auth/me'))}catch{setCurrentAdmin(null)}}
 useEffect(()=>{load();checkHealth();loadCurrentAdmin()},[token]);
 useEffect(()=>{if(token&&page==='chats')runMtproto('status')},[token,page]);
+useEffect(()=>{if(!token||page!=='chats'||mtprotoPhase!=='qr')return;const timer=setInterval(()=>runMtproto('auth/qr/status'),3000);return()=>clearInterval(timer)},[token,page,mtprotoPhase]);
 useEffect(()=>{if(token&&page==='admins')loadAdmins()},[token,page]);
 async function signin(e){e.preventDefault();
 try{let j=await req('/v1/auth/login',{method:'POST',body:JSON.stringify({...login,otp_code:otp||null})});
@@ -91,13 +93,22 @@ await load()}catch(e){setErr(e.message)}}
 async function runMtproto(path,body={}){
  setMtprotoBusy(true);setMtprotoMessage('');
  try{
-  const method=path==='status'?'GET':'POST';
+  const method=path==='status'||path==='auth/qr/status'?'GET':'POST';
   const result=await req('/v1/mtproto/'+path,{method,...(method==='GET'?{}:{body:JSON.stringify(body)})});
   if(path==='status'){setMtprotoStatus(result);setMtprotoPhase(result.authorized?'authorized':'phone');}
+  if(path==='auth/qr/start'){
+   if(result.authorized){setMtprotoPhase('authorized');setMtprotoMessage('Telegram đã được kết nối.');}
+   else {setMtprotoQrLink(result.url||'');setMtprotoPhase('qr');setMtprotoMessage('Liên kết đăng nhập đã sẵn sàng. Bấm nút bên dưới để mở Telegram và xác nhận.');}
+  }
+  if(path==='auth/qr/status'){
+   if(result.authorized){setMtprotoPhase('authorized');setMtprotoQrLink('');setMtprotoMessage('Đăng nhập Telegram thành công.');const status=await req('/v1/mtproto/status');setMtprotoStatus(status);}
+   else if(result.url){setMtprotoQrLink(result.url);}
+   else if(result.expired){setMtprotoPhase('phone');setMtprotoQrLink('');setMtprotoMessage('Liên kết đã hết hạn. Hãy tạo liên kết mới.');}
+  }
   if(path==='auth/start'){setMtprotoPhase('code');setMtprotoMessage('Telegram đã gửi mã xác minh.');}
   if(path==='auth/verify'){if(result.passwordRequired){setMtprotoPhase('password');setMtprotoMessage('Tài khoản yêu cầu mật khẩu xác minh 2 bước.');}else if(result.authorized){setMtprotoPhase('authorized');setMtprotoMessage('Đăng nhập Telegram thành công.');const status=await req('/v1/mtproto/status');setMtprotoStatus(status);}}
   if(path==='auth/password'){setMtprotoPhase('authorized');setMtprotoMessage('Xác minh 2 bước thành công.');const status=await req('/v1/mtproto/status');setMtprotoStatus(status);}
-  if(path==='auth/logout'){setMtprotoPhase('phone');setMtprotoStatus({authorized:false,chats:[]});setMtprotoForm({...mtprotoForm,code:'',password:''});setMtprotoMessage('Đã đăng xuất phiên Telegram.');}
+  if(path==='auth/logout'){setMtprotoPhase('phone');setMtprotoQrLink('');setMtprotoStatus({authorized:false,chats:[]});setMtprotoForm({...mtprotoForm,code:'',password:''});setMtprotoMessage('Đã đăng xuất phiên Telegram.');}
   if(path==='chats'){setMtprotoStatus(old=>({...old,chats:[result.chat,...(old.chats||[])]}));setMtprotoForm({...mtprotoForm,title:'',about:''});setMtprotoMessage('Đã tạo '+(result.chat?.type==='channel'?'Channel':'Group')+' bằng MTProto.');}
  }catch(e){setMtprotoMessage(e.message||'MTProto request failed.');}
  finally{setMtprotoBusy(false);}
@@ -220,10 +231,12 @@ return created;})}}>
 <section className="panel">
 <h3><MessageSquare size={17}/> Đăng nhập Telegram cá nhân · MTProto</h3>
 <p>Tài khoản Telegram cá nhân đăng nhập bằng số điện thoại, OTP và 2FA. Tạo Group/Channel thật bằng MTProto, không dùng Bot API.</p>
-{mtprotoPhase==='phone'&&<form onSubmit={e=>{e.preventDefault();runMtproto('auth/start',{phone:mtprotoForm.phone})}}>
+{mtprotoPhase==='phone'&&<div className="mtproto-login-options"><button type="button" disabled={mtprotoBusy} onClick={()=>runMtproto('auth/qr/start',{})}>Đăng nhập bằng ứng dụng Telegram</button><p className="muted">Dùng trên cùng thiết bị: Hub sẽ mở Telegram để mày xác nhận, không cần quét QR.</p><details><summary>Đăng nhập bằng số điện thoại (dự phòng)</summary>{mtprotoPhase==='phone'&&<form onSubmit={e=>{e.preventDefault();runMtproto('auth/start',{phone:mtprotoForm.phone})}}>
 <label>Số điện thoại quốc tế</label><input placeholder="+84901234567" autoComplete="tel" value={mtprotoForm.phone} onChange={e=>setMtprotoForm({...mtprotoForm,phone:e.target.value})} required/>
 <button type="submit" disabled={mtprotoBusy}>Gửi mã OTP</button>
 </form>}
+</details>}
+{mtprotoPhase==='qr'&&<div className="notice"><b>Đang chờ xác nhận trong Telegram</b><p>Mở Telegram trên thiết bị này, xác nhận đăng nhập rồi quay lại Hub.</p><a className="button" href={mtprotoQrLink} onClick={()=>{}} target="_self" rel="noreferrer">Mở ứng dụng Telegram</a><p>Nếu chưa tự chuyển, bấm nút trên. Hub sẽ tự kiểm tra trạng thái mỗi vài giây.</p><button type="button" className="text-action" onClick={()=>{setMtprotoPhase('phone');setMtprotoQrLink('')}}>Hủy đăng nhập</button></div>}
 {mtprotoPhase==='code'&&<form onSubmit={e=>{e.preventDefault();runMtproto('auth/verify',{phone:mtprotoForm.phone,code:mtprotoForm.code})}}>
 <label>Mã OTP Telegram</label><input autoComplete="one-time-code" value={mtprotoForm.code} onChange={e=>setMtprotoForm({...mtprotoForm,code:e.target.value})} required/>
 <button type="submit" disabled={mtprotoBusy}>Xác minh OTP</button>
