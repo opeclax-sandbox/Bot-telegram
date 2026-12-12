@@ -19,14 +19,29 @@ Self-hosted control plane for multiple Telegram bots: admin dashboard, subscribe
 7. Start: docker compose up -d --build
 8. Dashboard: `http://SERVER_IP:8080`. API is private to the Docker network; use the dashboard's `/health` route for a basic health check.
 
+## HTTPS on a Linux host
+1. Point your DNS A/AAAA record for the domain to the Linux host.
+2. Set `DOMAIN` and `ACME_EMAIL` in `.env`; allow inbound TCP 80/443 and UDP 443.
+3. Start the HTTPS profile: `docker compose --profile https up -d --build`.
+4. Caddy obtains and renews certificates automatically. The Dashboard port is bound to localhost; public traffic should enter through Caddy.
+
+## Backups and restore
+- Set a long `BACKUP_ENCRYPTION_PASSPHRASE` in `.env` and protect that secret separately.
+- Run `sh scripts/backup.sh` to create an encrypted PostgreSQL dump and a media archive in `./backups`.
+- Restore the database with `sh scripts/restore-db.sh backups/postgres-TIMESTAMP.dump.enc`.
+- Restore matching media with `sh scripts/restore-media.sh backups/media-TIMESTAMP.tar.gz`.
+- Backups are not a substitute for off-host replication. Copy backup artifacts to encrypted off-site storage and periodically test restores.
+
 ## Bot onboarding
 Create a bot with @BotFather and add its token in Dashboard → Bots. Enabled bots are started by the polling worker. Users must press /start before campaigns can reach them. /stop opts out.
 
 ## Features in this initial implementation
-- Admin login using environment credentials and bearer JWT.
+- Database-backed admin accounts with admin/operator/viewer roles, bcrypt password hashes and revocable bearer JWT sessions.
+- TOTP two-factor enrollment and login enforcement for accounts with 2FA enabled.
 - Add, enable/disable and delete bots; bot tokens are encrypted at rest with Fernet.
 - Subscriber collection on /start and opt-out on /stop.
-- Text campaigns through Celery/Redis, with per-chat pacing and handling of Telegram 429/403 errors.
+- Immediate or scheduled campaigns through Celery/Redis, with media attachments, per-recipient delivery records, bounded retries, Telegram 429 backoff and blocked-user handling.
+- Celery Beat dispatches due campaigns; active campaigns can be cancelled.
 - Authenticated media upload/list/download with size limit and SHA-256 metadata.
 - Alembic-managed initial database migration; the API applies migrations before becoming healthy.
 - CI checks Python compilation, encryption/JWT unit tests, and dashboard production build.
@@ -37,7 +52,9 @@ Create a bot with @BotFather and add its token in Dashboard → Bots. Enabled bo
 - GET /v1/dashboard
 - GET/POST /v1/bots; PATCH/DELETE /v1/bots/{id}
 - GET /v1/users
-- GET/POST /v1/campaigns
+- GET/POST /v1/campaigns; POST /v1/campaigns/{id}/cancel
+- POST /v1/auth/2fa/setup and /v1/auth/2fa/enable
+- GET/POST /v1/admins; PATCH /v1/admins/{id}/role and /disable
 - GET/POST /v1/media
 - GET /v1/media/{id}/download
 - GET /v1/audit
@@ -45,4 +62,4 @@ Create a bot with @BotFather and add its token in Dashboard → Bots. Enabled bo
 ## Deployment and security notes
 This is a functional MVP foundation, not a production-audited release. Do not expose it directly to the public internet until a TLS reverse proxy, firewall rules, secure database credentials, encrypted backups and monitoring are configured. The dashboard is served by Nginx and proxies API requests internally; add HTTPS termination in front of it.
 
-The initial version does not yet implement role-based admin accounts, 2FA, external partner API keys, signed download URLs, malware scanning, object storage/MinIO, media attachments in campaigns, campaign scheduling/pause/cancel, live progress, rate limiting, backup automation and full API/Telegram integration tests. These are follow-on milestones. Campaigns must only target people who opted in by pressing /start; never use the system for unsolicited spam.
+Remaining production work includes external partner API keys, signed download URLs, malware scanning, object storage/MinIO, campaign pause/resume and live progress, rate limiting, backup monitoring/off-site replication, restore drills, and live tests against a dedicated Telegram test bot. HTTPS is provided by the optional Caddy profile; production DNS and firewall configuration are still operator responsibilities. Campaigns must only target people who opted in by pressing /start; never use the system for unsolicited spam.
