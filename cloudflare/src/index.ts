@@ -114,6 +114,9 @@ export class HubDatabase {
       try { sql.exec("ALTER TABLE video_sources ADD COLUMN rights_note TEXT"); } catch {}
       try { sql.exec("ALTER TABLE video_sources ADD COLUMN rights_updated_at TEXT"); } catch {}
       try { sql.exec("ALTER TABLE video_sources ADD COLUMN rights_updated_by TEXT"); } catch {}
+      try { sql.exec("ALTER TABLE video_archive_jobs ADD COLUMN multipart_upload_id TEXT"); } catch {}
+      try { sql.exec("ALTER TABLE video_archive_jobs ADD COLUMN parts_json TEXT DEFAULT '[]'"); } catch {}
+      try { sql.exec("ALTER TABLE video_archive_jobs ADD COLUMN part_size INTEGER DEFAULT 10485760"); } catch {}
     });
   }
   rows(sql: string, ...args: any[]) {
@@ -594,41 +597,98 @@ export class HubDatabase {
         if (role !== "admin") return json({detail:"Admin role required"},403);
         return json(this.rows("SELECT id,source_id,message_id,filename,content_type,size_bytes,status,progress,error,created_by,created_at,updated_at FROM video_archive_jobs ORDER BY created_at DESC LIMIT 100"));
       }
-      if (path === "/v1/video-archive/upload" && request.method === "POST") {
+      const archiveInitPath = path === "/v1/video-archive/init";
+      const archiveIdMatch = path.match(/^\/v1\/video-archive\/([0-9a-f-]{36})(?:\/(part|complete|abort))?$/i);
+      if ((archiveInitPath || archiveIdMatch) && request.method !== "GET" && request.method !== "POST" && request.method !== "PUT" && request.method !== "DELETE") return json({detail:"Method not allowed"},405);
+      if (archiveInitPath && request.method === "POST") {
         if (role !== "admin") return json({detail:"Chỉ admin mới được tải video lên kho lưu trữ."},403);
-        const form = await request.formData();
-        const sourceId = String(form.get("source_id") || "");
-        const messageId = String(form.get("message_id") || "");
-        const rightsConfirmed = form.get("rights_confirmed") === "true";
-        const file = form.get("file");
-        if (!rightsConfirmed) return json({detail:"Cần xác nhận có quyền lưu trữ video."},400);
-        if (!(file instanceof File)) return json({detail:"Thiếu tệp video."},400);
-        if (!sourceId || !/^\d+$/.test(messageId)) return json({detail:"Chọn nguồn và video Telegram hợp lệ."},400);
-        if (file.size <= 0 || file.size > 95 * 1024 * 1024) return json({detail:"Mỗi tệp tối đa 95 MB ở chế độ tải lên trực tiếp."},413);
+        const body = await request.json() as any;
+        const sourceId = String(body.source_id || "");
+        const messageId = String(body.message_id || "");
+        const filename = String(body.filename || "");
+        const contentType = String(body.content_type || "");
+        const sizeBytes = Number(body.size_bytes);
+        const rightsConfirmed = body.rights_confirmed === true;
         const allowedTypes = new Set(["video/mp4","video/webm","video/quicktime","video/ogg"]);
-        const ext = file.name.toLowerCase().split(".").pop() || "";
+        const ext = filename.toLowerCase().split(".").pop() || "";
         const allowedExt = new Set(["mp4","m4v","mov","webm","ogv"]);
-        if (!allowedTypes.has(file.type) || !allowedExt.has(ext)) return json({detail:"Chỉ nhận video MP4, M4V, MOV, WebM hoặc OGV."},400);
+        const partSize = 10 * 1024 * 1024;
+        if (!rightsConfirmed) return json({detail:"Cần xác nhận có quyền lưu trữ video."},400);
+        if (!sourceId || !/^\d+$/.test(messageId) || !filename || filename.length>240 || !Number.isSafeInteger(sizeBytes) || sizeBytes<=0 || sizeBytes>100*1024*1024*1024) return json({detail:"Thông tin video không hợp lệ. Giới hạn tối đa hiện tại là 100 GB."},400);
+        if (!allowedTypes.has(contentType) || !allowedExt.has(ext)) return json({detail:"Chỉ nhận video MP4, M4V, MOV, WebM hoặc OGV."},400);
         const source = this.rows("SELECT source_id FROM video_sources WHERE source_id=? AND enabled=1 AND rights_verified=1",sourceId)[0];
         if (!source) return json({detail:"Nguồn đang tắt hoặc chưa được admin xác nhận quyền lưu trữ."},403);
         const video = this.rows("SELECT source_id,message_id FROM video_catalog_items WHERE source_id=? AND message_id=?",sourceId,messageId)[0];
         if (!video) return json({detail:"Không tìm thấy video trong danh mục. Hãy đồng bộ danh mục trước."},404);
         const id = crypto.randomUUID();
         const objectKey = "licensed-videos/"+sourceId.replace(/[^0-9-]/g,"")+"/"+id+"."+ext;
-        const contentType = file.type || "application/octet-stream";
-        this.state.storage.sql.exec("INSERT INTO video_archive_jobs(id,source_id,message_id,filename,object_key,content_type,size_bytes,status,progress,created_by) VALUES(?,?,?,?,?,?,?,'queued',0,?)",id,sourceId,messageId,file.name,objectKey,contentType,file.size,String(claims.sub||"admin"));
         try {
-          this.state.storage.sql.exec("UPDATE video_archive_jobs SET status='uploading',progress=10,updated_at=CURRENT_TIMESTAMP WHERE id=?",id);
-          await this.env.MEDIA.put(objectKey,file.stream(),{httpMetadata:{contentType,contentDisposition:'inline; filename="'+file.name.replace(/["\\\\\r\n]/g,"_")+'"'},customMetadata:{archiveJobId:id,sourceId,messageId,rightsConfirmed:"true"}});
-          const playbackUrl = new URL("/public/video/"+id,request.url).toString();
-          this.state.storage.sql.exec("UPDATE video_archive_jobs SET status='completed',progress=100,updated_at=CURRENT_TIMESTAMP WHERE id=?",id);
-          this.state.storage.sql.exec("UPDATE video_catalog_items SET playback_url=?,rights_verified=1 WHERE source_id=? AND message_id=?",playbackUrl,sourceId,messageId);
-          this.rows("INSERT INTO audit(action,detail) VALUES('video.archive_uploaded',?)",JSON.stringify({job_id:id,source_id:sourceId,message_id:messageId,size_bytes:file.size,admin:claims.sub}));
-          return json({id,source_id:sourceId,message_id:messageId,filename:file.name,size_bytes:file.size,status:"completed",progress:100,playback_url:playbackUrl},201);
-        } catch (error:any) {
-          this.state.storage.sql.exec("UPDATE video_archive_jobs SET status='failed',error=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",String(error?.message||"R2 upload failed").slice(0,500),id);
-          return json({detail:"Không thể lưu video vào R2: "+String(error?.message||"upload failed"),job_id:id},502);
+          const upload = await this.env.MEDIA.createMultipartUpload(objectKey,{httpMetadata:{contentType,contentDisposition:'inline; filename="'+filename.replace(/["\\\r\n]/g,"_")+'"'},customMetadata:{archiveJobId:id,sourceId,messageId,rightsConfirmed:"true"}});
+          this.state.storage.sql.exec("INSERT INTO video_archive_jobs(id,source_id,message_id,filename,object_key,content_type,size_bytes,status,progress,created_by,multipart_upload_id,parts_json,part_size) VALUES(?,?,?,?,?, ?,?,'uploading',0,?,?,?,?)",id,sourceId,messageId,filename,objectKey,contentType,sizeBytes,String(claims.sub||"admin"),upload.uploadId,"[]",partSize);
+          this.rows("INSERT INTO audit(action,detail) VALUES('video.archive_multipart_started',?)",JSON.stringify({job_id:id,source_id:sourceId,message_id:messageId,size_bytes:sizeBytes,admin:claims.sub}));
+          return json({id,filename,size_bytes:sizeBytes,part_size:partSize,part_count:Math.ceil(sizeBytes/partSize),status:"uploading",parts:[]},201);
+        } catch(error:any) { return json({detail:"Không thể khởi tạo multipart upload: "+String(error?.message||"R2 error")},502); }
+      }
+      if (archiveIdMatch) {
+        if (role !== "admin") return json({detail:"Admin role required"},403);
+        const id = archiveIdMatch[1];
+        const action = archiveIdMatch[2] || "";
+        const job = this.rows("SELECT * FROM video_archive_jobs WHERE id=?",id)[0];
+        if (!job) return json({detail:"Không tìm thấy phiên tải lên."},404);
+        const source = this.rows("SELECT source_id FROM video_sources WHERE source_id=? AND enabled=1 AND rights_verified=1",job.source_id)[0];
+        if (!source) return json({detail:"Nguồn đã tắt hoặc quyền lưu trữ đã bị thu hồi. Phiên tải lên bị khóa."},403);
+        const video = this.rows("SELECT source_id,message_id FROM video_catalog_items WHERE source_id=? AND message_id=?",job.source_id,job.message_id)[0];
+        if (!video) return json({detail:"Video không còn trong danh mục."},404);
+        if (request.method === "GET" && !action) {
+          let parts:any[]=[];try{parts=JSON.parse(job.parts_json||"[]")}catch{}
+          return json({id:job.id,source_id:job.source_id,message_id:job.message_id,filename:job.filename,content_type:job.content_type,size_bytes:job.size_bytes,part_size:job.part_size||10485760,part_count:Math.ceil(job.size_bytes/(job.part_size||10485760)),status:job.status,progress:job.progress,parts});
         }
+        if (job.status === "completed") return json({detail:"Phiên tải lên đã hoàn tất."},409);
+        if (!job.multipart_upload_id) return json({detail:"Phiên multipart không còn khả dụng."},409);
+        const multipart = this.env.MEDIA.resumeMultipartUpload(job.object_key,job.multipart_upload_id);
+        if (request.method === "PUT" && action === "part") {
+          const partNumber = Number(url.searchParams.get("part_number"));
+          const partSize = Number(job.part_size||10485760);
+          const partCount = Math.ceil(job.size_bytes/partSize);
+          const expectedSize = partNumber===partCount ? job.size_bytes-(partCount-1)*partSize : partSize;
+          if (!Number.isInteger(partNumber)||partNumber<1||partNumber>partCount||!request.body) return json({detail:"Part number hoặc nội dung không hợp lệ."},400);
+          const declaredLength = Number(request.headers.get("content-length")||0);
+          if (declaredLength && declaredLength!==expectedSize) return json({detail:"Kích thước part không đúng."},400);
+          try {
+            const uploaded = await multipart.uploadPart(partNumber,request.body);
+            let parts:any[]=[];try{parts=JSON.parse(job.parts_json||"[]")}catch{}
+            parts=parts.filter((p:any)=>p.partNumber!==partNumber);
+            parts.push(uploaded);
+            parts.sort((a:any,b:any)=>a.partNumber-b.partNumber);
+            const progress=Math.min(99,Math.floor(parts.reduce((n:number,p:any)=>n+(p.partNumber===partCount?job.size_bytes-(partCount-1)*partSize:partSize),0)/job.size_bytes*100));
+            this.state.storage.sql.exec("UPDATE video_archive_jobs SET parts_json=?,progress=?,status='uploading',error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",JSON.stringify(parts),progress,id);
+            return json({part:uploaded,progress,uploaded_parts:parts.length,part_count:partCount});
+          } catch(error:any) { return json({detail:"Part tải lên thất bại: "+String(error?.message||"R2 error")},502); }
+        }
+        if (request.method === "POST" && action === "complete") {
+          let body:any={};try{body=await request.json()}catch{return json({detail:"Danh sách part không hợp lệ."},400)}
+          let stored:any[]=[];try{stored=JSON.parse(job.parts_json||"[]")}catch{}
+          const partSize=Number(job.part_size||10485760), partCount=Math.ceil(job.size_bytes/partSize);
+          if(stored.length!==partCount || stored.some((p:any,i:number)=>p.partNumber!==i+1)) return json({detail:"Chưa tải đủ các phần. Hãy tiếp tục tải trước khi hoàn tất.",uploaded_parts:stored.length,part_count:partCount},409);
+          try {
+            const completed=await multipart.complete(stored);
+            const playbackUrl=new URL("/public/video/"+id,request.url).toString();
+            this.state.storage.sql.exec("UPDATE video_archive_jobs SET status='completed',progress=100,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",id);
+            this.state.storage.sql.exec("UPDATE video_catalog_items SET playback_url=?,rights_verified=1 WHERE source_id=? AND message_id=?",playbackUrl,job.source_id,job.message_id);
+            this.rows("INSERT INTO audit(action,detail) VALUES('video.archive_uploaded',?)",JSON.stringify({job_id:id,source_id:job.source_id,message_id:job.message_id,size_bytes:job.size_bytes,admin:claims.sub,etag:completed.httpEtag}));
+            return json({id,status:"completed",progress:100,playback_url:playbackUrl},201);
+          } catch(error:any) { return json({detail:"Không thể hoàn tất multipart upload: "+String(error?.message||"R2 error")},502); }
+        }
+        if (request.method === "DELETE" && action === "abort") {
+          try { await multipart.abort(); } catch(error:any) { return json({detail:"Không thể hủy phiên R2: "+String(error?.message||"R2 error")},502); }
+          this.state.storage.sql.exec("UPDATE video_archive_jobs SET status='failed',error='Upload cancelled by admin',updated_at=CURRENT_TIMESTAMP WHERE id=?",id);
+          this.rows("INSERT INTO audit(action,detail) VALUES('video.archive_upload_aborted',?)",JSON.stringify({job_id:id,admin:claims.sub}));
+          return json({ok:true,status:"aborted"});
+        }
+        return json({detail:"Archive upload route not found"},404);
+      }
+      if (path === "/v1/video-archive/upload" && request.method === "POST") {
+        return json({detail:"Direct upload is deprecated. Use the resumable multipart endpoints."},410);
       }
 
       if (path === "/v1/audit") return json(this.rows("SELECT * FROM audit ORDER BY id DESC LIMIT 200"));
