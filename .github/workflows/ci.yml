@@ -1,0 +1,45 @@
+name: CI
+on:
+  push:
+    branches: [main, feature/telegram-hub-platform]
+  pull_request:
+    branches: [main]
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: telegram_hub
+          POSTGRES_USER: telegram_hub
+          POSTGRES_PASSWORD: test-password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U telegram_hub -d telegram_hub"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -r backend/requirements.txt
+      - run: python -m compileall -q backend/app backend/alembic
+      - run: PYTHONPATH=backend pytest -q backend/tests
+      - name: Apply PostgreSQL migrations
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://telegram_hub:test-password@localhost:5432/telegram_hub
+          SECRET_KEY: ci-secret-key-with-sufficient-length
+          ADMIN_PASSWORD: ci-admin-password-long
+          BOT_TOKEN_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+        run: alembic upgrade head
+      - run: cp .env.example .env && docker compose config --quiet
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: cd dashboard && npm install && npm run build

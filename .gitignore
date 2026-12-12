@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Telegram Hub local secrets, backups and uploaded media
+backups/
+media/

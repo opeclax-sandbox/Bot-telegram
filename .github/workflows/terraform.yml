@@ -47,7 +47,13 @@ name: 'Terraform'
 on:
   push:
     branches: [ "main" ]
+    paths:
+      - "*.tf"
+      - "**/*.tf"
   pull_request:
+    paths:
+      - "*.tf"
+      - "**/*.tf"
 
 permissions:
   contents: read
