@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.db import Base, get_db
 from app.models import AdminUser, Bot, BotUser, Campaign, Delivery, RecoveryEmailVerification, TwoFactorBackupCode
-from app import main, security, tasks, auth_hardening
+from app import main, security, tasks, auth_hardening, provision_admin
 from app.security import encrypt_secret
 
 class FakeRedis:
@@ -245,3 +245,42 @@ def test_2fa_backup_code_is_single_use_and_regeneration_revokes_old_codes(client
     assert client.post("/v1/auth/login", json={
         "username": "admin", "password": "test-password-that-is-long"
     }).status_code == 200
+
+
+def test_real_admin_provisioning_creates_and_rotates_database_account():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    Base.metadata.create_all(engine)
+    db = TestingSession()
+    try:
+        user, created = provision_admin.provision_admin_account(
+            db, "admin", "25052002t", "owner@example.com"
+        )
+        assert created is True
+        assert user.role == "admin"
+        assert user.enabled is True
+        assert security.verify_password("25052002t", user.password_hash)
+        assert user.recovery_email_verified is False
+
+        user.role = "viewer"
+        user.enabled = False
+        user.failed_login_attempts = 5
+        user.lockout_count = 2
+        user.token_version = 7
+        db.commit()
+
+        updated, created = provision_admin.provision_admin_account(
+            db, "admin", "new-strong-admin-password", "owner@example.com"
+        )
+        assert created is False
+        assert updated.role == "admin"
+        assert updated.enabled is True
+        assert updated.failed_login_attempts == 0
+        assert updated.lockout_count == 0
+        assert updated.token_version == 8
+        assert security.verify_password("new-strong-admin-password", updated.password_hash)
+        assert not security.verify_password("25052002t", updated.password_hash)
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
