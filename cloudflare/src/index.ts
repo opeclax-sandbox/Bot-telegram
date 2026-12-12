@@ -190,14 +190,14 @@ export class HubDatabase {
           const offset = Math.max(0, Number(url.searchParams.get("offset") || 0) || 0);
           const query = String(url.searchParams.get("q") || "").slice(0, 120);
           const rows = query
-            ? this.rows("SELECT source_id,message_id,source_name,title,date,duration_seconds,size_bytes,playback_url FROM video_catalog_items WHERE rights_verified=1 AND playback_url IS NOT NULL AND (title LIKE ? OR source_name LIKE ?) ORDER BY date DESC LIMIT ? OFFSET ?", "%"+query+"%", "%"+query+"%", limit, offset)
-            : this.rows("SELECT source_id,message_id,source_name,title,date,duration_seconds,size_bytes,playback_url FROM video_catalog_items WHERE rights_verified=1 AND playback_url IS NOT NULL ORDER BY date DESC LIMIT ? OFFSET ?", limit, offset);
+            ? this.rows("SELECT v.source_id,v.message_id,v.source_name,v.title,v.date,v.duration_seconds,v.size_bytes,v.playback_url FROM video_catalog_items v JOIN video_sources s ON s.source_id=v.source_id WHERE v.rights_verified=1 AND v.playback_url IS NOT NULL AND s.enabled=1 AND s.rights_verified=1 AND (v.title LIKE ? OR v.source_name LIKE ?) ORDER BY v.date DESC LIMIT ? OFFSET ?", "%"+query+"%", "%"+query+"%", limit, offset)
+            : this.rows("SELECT v.source_id,v.message_id,v.source_name,v.title,v.date,v.duration_seconds,v.size_bytes,v.playback_url FROM video_catalog_items v JOIN video_sources s ON s.source_id=v.source_id WHERE v.rights_verified=1 AND v.playback_url IS NOT NULL AND s.enabled=1 AND s.rights_verified=1 ORDER BY v.date DESC LIMIT ? OFFSET ?", limit, offset);
           return json({ data: rows.map((x:any)=>({ id:x.source_id+":"+x.message_id, title:x.title||"Untitled", source:x.source_name, published_at:x.date, duration_seconds:x.duration_seconds, size_bytes:x.size_bytes, playback_url:x.playback_url, playback_type:/\.m3u8(?:$|\?)/i.test(x.playback_url)?"hls":"file" })), pagination:{limit,offset,returned:rows.length,has_more:rows.length===limit} });
         }
         const detailMatch = externalPath.match(/^\/videos\/([^/]+)\/(\d+)$/);
         if (detailMatch) {
           const sourceId = decodeURIComponent(detailMatch[1]), messageId = detailMatch[2];
-          const item = this.rows("SELECT source_id,message_id,source_name,title,date,duration_seconds,size_bytes,playback_url FROM video_catalog_items WHERE source_id=? AND message_id=? AND rights_verified=1 AND playback_url IS NOT NULL", sourceId, messageId)[0];
+          const item = this.rows("SELECT v.source_id,v.message_id,v.source_name,v.title,v.date,v.duration_seconds,v.size_bytes,v.playback_url FROM video_catalog_items v JOIN video_sources s ON s.source_id=v.source_id WHERE v.source_id=? AND v.message_id=? AND v.rights_verified=1 AND v.playback_url IS NOT NULL AND s.enabled=1 AND s.rights_verified=1", sourceId, messageId)[0];
           if (!item) return json({ detail: "Video not found or not cleared for playback" }, 404);
           return json({ id:item.source_id+":"+item.message_id,title:item.title||"Untitled",source:item.source_name,published_at:item.date,duration_seconds:item.duration_seconds,size_bytes:item.size_bytes,playback_url:item.playback_url,playback_type:/\.m3u8(?:$|\?)/i.test(item.playback_url)?"hls":"file" });
         }
@@ -450,6 +450,7 @@ export class HubDatabase {
         if (!source) return json({ detail: "Không tìm thấy nguồn video." }, 404);
         const note = String(body.rights_note || "").trim().slice(0, 500);
         this.state.storage.sql.exec("UPDATE video_sources SET rights_verified=?,rights_note=?,rights_updated_at=CURRENT_TIMESTAMP,rights_updated_by=? WHERE source_id=?", body.rights_confirmed ? 1 : 0, body.rights_confirmed ? (note || "Admin xác nhận quyền lưu trữ; cần lưu hồ sơ cấp phép bên ngoài.") : null, body.rights_confirmed ? String(claims.sub || "admin") : null, sourceId);
+        if (!body.rights_confirmed) this.state.storage.sql.exec("UPDATE video_catalog_items SET rights_verified=0 WHERE source_id=?", sourceId);
         this.rows("INSERT INTO audit(action,detail) VALUES(?,?)", body.rights_confirmed ? "video.source_rights_approved" : "video.source_rights_revoked", JSON.stringify({ source_id: sourceId, admin: claims.sub, note: note || null }));
         return json(this.rows("SELECT source_id AS id,name,enabled,rights_verified,rights_note,rights_updated_at,rights_updated_by FROM video_sources WHERE source_id=?", sourceId)[0]);
       }
@@ -496,6 +497,8 @@ export class HubDatabase {
         try { parsed = new URL(playbackUrl); } catch { return json({ detail:"playback_url must be an absolute HTTPS URL" },400); }
         if (parsed.protocol !== "https:" || parsed.username || parsed.password || playbackUrl.length > 2048 || !/\.(mp4|m4v|mov|webm|ogv|m3u8)$/i.test(parsed.pathname)) return json({ detail:"Use a direct HTTPS media URL ending in .mp4, .m4v, .mov, .webm, .ogv or .m3u8; credentials are not allowed." },400);
         if (body.rights_confirmed !== true) return json({ detail:"Explicit rights_confirmed=true is required" },400);
+        const source = this.rows("SELECT source_id FROM video_sources WHERE source_id=? AND enabled=1 AND rights_verified=1",sourceId)[0];
+        if (!source) return json({ detail:"Nguồn phải đang bật và được admin xác nhận quyền trước khi đăng ký phát video." },403);
         const changed = this.rows("SELECT source_id FROM video_catalog_items WHERE source_id=? AND message_id=?",sourceId,messageId)[0];
         if (!changed) return json({ detail:"Catalog item not found. Sync the Telegram catalog first." },404);
         this.state.storage.sql.exec("UPDATE video_catalog_items SET playback_url=?,rights_verified=1 WHERE source_id=? AND message_id=?",playbackUrl,sourceId,messageId);
