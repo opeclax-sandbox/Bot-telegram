@@ -349,7 +349,7 @@ return created;})}}>
  {archiveJobs.length?archiveJobs.map(job=><article className="archive-job" key={job.id}><div><b>{job.filename}</b><small>Nguồn {job.source_id} · Video #{job.message_id}</small><small>{(Number(job.size_bytes||0)/1048576).toFixed(1)} MB · {job.created_at?new Date(job.created_at+'Z').toLocaleString('vi-VN'):''}</small></div><div><span className={'archive-status '+job.status}>{job.status==='completed'?'Hoàn tất':job.status==='failed'?'Thất bại':job.status==='uploading'?'Đang tải':'Đang chờ'}</span><progress max="100" value={job.progress||0}/>{job.error&&<small className="error">{job.error}</small>}</div></article>):<p className="muted">Chưa có tác vụ tải lên.</p>}
  </section>
  </>}
-page==='player'&&<>
+{page==='player'&&<>
  <section className="panel video-hub-head"><div className="video-hub-title"><div><small>VIDEO PLAYER</small><h3><PlayCircle size={19}/> Phát video</h3></div><button type="button" className="video-subtle-button" onClick={()=>setPage('all-videos')}>← Thư viện</button></div><p>Trình phát sử dụng đường dẫn media được cấp quyền hoặc nội dung Telegram cho phép nhúng.</p></section>
  <section className="panel video-player-panel">
  {selectedVideo?<>
