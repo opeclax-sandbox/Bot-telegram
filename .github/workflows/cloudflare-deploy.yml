@@ -24,6 +24,19 @@ jobs:
         run: |
           npx wrangler r2 bucket create telegram-hub-media || true
           npx wrangler queues create telegram-hub-campaigns || true
+      - name: Set Worker runtime secrets
+        env:
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          BOT_ENCRYPTION_KEY: ${{ secrets.BOT_ENCRYPTION_KEY }}
+          BOOTSTRAP_KEY: ${{ secrets.BOOTSTRAP_KEY }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          printf '%s' "$JWT_SECRET" | npx wrangler secret put JWT_SECRET
+          printf '%s' "$BOT_ENCRYPTION_KEY" | npx wrangler secret put BOT_ENCRYPTION_KEY
+          printf '%s' "$BOOTSTRAP_KEY" | npx wrangler secret put BOOTSTRAP_KEY
+          printf '%s' "$TELEGRAM_WEBHOOK_SECRET" | npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
       - name: Deploy Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
