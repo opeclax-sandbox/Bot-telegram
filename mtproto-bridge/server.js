@@ -9,7 +9,7 @@ app.disable("x-powered-by");
 app.use(express.json({ limit: "64kb" }));
 const { TELEGRAM_API_ID, TELEGRAM_API_HASH, TELEGRAM_BRIDGE_TOKEN, TELEGRAM_SESSION_KEY } = process.env;
 const apiId = Number(TELEGRAM_API_ID);
-const sessionStoreUrl = process.env.SESSION_STORE_URL;
+const sessionStoreUrl = "https://hub.ocodejs.studio/v1/mtproto/session-store";
 if (!apiId || !TELEGRAM_API_HASH || !TELEGRAM_BRIDGE_TOKEN || !TELEGRAM_SESSION_KEY || !sessionStoreUrl) {
   throw new Error("Missing Telegram API credentials, bridge token, session encryption key or SESSION_STORE_URL");
 }
