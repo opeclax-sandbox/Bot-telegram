@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pyotp
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
@@ -17,8 +17,10 @@ from .models import AdminUser, Bot, BotUser, Campaign, Media, AuditLog
 from .schemas import LoginIn, AdminIn, OtpIn, BotIn, CampaignIn
 from .security import current_admin, require_roles, issue_token, encrypt_secret, decrypt_secret, hash_password, verify_password
 from .tasks import send_campaign
+from .auth_hardening import router as auth_hardening_router, enforce_login_limits, record_login_failure
 
-app = FastAPI(title=settings.app_name, version="1.1.0")
+app = FastAPI(title=settings.app_name, version="1.2.0")
+app.include_router(auth_hardening_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[x.strip() for x in settings.cors_origins.split(",") if x.strip()],
@@ -52,14 +54,32 @@ def health():
     return {"status": "ok"}
 
 @app.post("/v1/auth/login")
-def login(data: LoginIn, db: Session = Depends(get_db)):
+def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
+    enforce_login_limits(request, data.username)
     user = db.scalar(select(AdminUser).where(AdminUser.username == data.username))
-    if not user or not user.enabled or not verify_password(data.password, user.password_hash):
+    now = datetime.now(timezone.utc)
+    if not user or not user.enabled:
+        raise HTTPException(401, "Sai tài khoản hoặc mật khẩu")
+    if user.locked_until:
+        locked_until = user.locked_until
+        if locked_until.tzinfo is None:
+            locked_until = locked_until.replace(tzinfo=timezone.utc)
+        if locked_until > now:
+            raise HTTPException(401, "Sai tài khoản hoặc mật khẩu")
+        user.locked_until = None
+        user.failed_login_attempts = 0
+    if not verify_password(data.password, user.password_hash):
+        record_login_failure(user, db)
         raise HTTPException(401, "Sai tài khoản hoặc mật khẩu")
     if user.totp_enabled:
         if not data.otp_code or not user.totp_secret or not pyotp.TOTP(decrypt_secret(user.totp_secret)).verify(data.otp_code, valid_window=1):
-            raise HTTPException(401, "Cần mã xác thực 2FA hợp lệ")
-    return {"access_token": issue_token(user.username, user.id, user.role), "token_type": "bearer", "role": user.role}
+            record_login_failure(user, db)
+            raise HTTPException(401, "Sai tài khoản hoặc mật khẩu")
+    user.failed_login_attempts = 0
+    user.lockout_count = 0
+    user.locked_until = None
+    db.commit()
+    return {"access_token": issue_token(user.username, user.id, user.role, user.token_version), "token_type": "bearer", "role": user.role}
 
 @app.get("/v1/auth/me")
 def auth_me(admin=Depends(current_admin)):
@@ -106,7 +126,7 @@ def list_admins(db: Session = Depends(get_db)):
 def create_admin(data: AdminIn, admin=Depends(current_admin), db: Session = Depends(get_db)):
     if db.scalar(select(AdminUser).where(AdminUser.username == data.username)):
         raise HTTPException(409, "Tên đăng nhập đã tồn tại")
-    user = AdminUser(username=data.username, password_hash=hash_password(data.password), role=data.role)
+    user = AdminUser(username=data.username, password_hash=hash_password(data.password), role=data.role, recovery_email=str(data.recovery_email) if data.recovery_email else None)
     db.add(user)
     db.commit()
     db.refresh(user)
