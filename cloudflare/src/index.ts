@@ -35,81 +35,200 @@ export default {
  async scheduled(_event:ScheduledController,env:Env):Promise<void>{await env.HUB_DB.get(env.HUB_DB.idFromName("telegram-hub-primary")).fetch("https://db.internal/internal/schedule",{method:"POST"})}
 };
 export class HubDatabase {
- state:DurableObjectState; env:Env;
- constructor(state:DurableObjectState,env:Env){
-  this.state=state;this.env=env;
-  this.state.blockConcurrencyWhile(async()=>{
-   const s=this.state.storage.sql;
-   for(const q of [
-    "CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY,username TEXT UNIQUE,password_hash TEXT,salt TEXT,role TEXT DEFAULT 'admin',enabled INTEGER DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
-    "CREATE TABLE IF NOT EXISTS bots(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,token_enc TEXT,username TEXT,enabled INTEGER DEFAULT 1)",
-    "CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER,telegram_id TEXT,username TEXT,first_name TEXT,status TEXT DEFAULT 'active',UNIQUE(bot_id,telegram_id))",
-    "CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER,title TEXT,message TEXT,status TEXT,scheduled_at TEXT,sent_count INTEGER DEFAULT 0,failed_count INTEGER DEFAULT 0)",
-    "CREATE TABLE IF NOT EXISTS deliveries(campaign_id INTEGER,user_id INTEGER,status TEXT DEFAULT 'pending',error TEXT,PRIMARY KEY(campaign_id,user_id))",
-    "CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT,action TEXT,detail TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
-   ])s.exec(q);
-  });
- }
- rows(sql:string,...args:any[]){return this.state.storage.sql.exec(sql,...args).toArray() as any[]}
- async fetch(request:Request):Promise<Response>{const u=new URL(request.url),p=u.pathname;try{
-  if(p==="/health")return json({status:"ok",storage:"durable-object-sqlite"});
-  if(p==="/setup/admin"&&request.method==="POST"){if(request.headers.get("x-bootstrap-key")!==this.env.BOOTSTRAP_KEY||!this.env.BOOTSTRAP_KEY)return json({detail:"Invalid bootstrap key"},403);const b=await request.json() as any;if(!/^[a-zA-Z0-9_.-]{3,80}$/.test(b.username||"")||(b.password||"").length<12)return json({detail:"Username or password invalid (minimum 12 characters)"},400);const salt=crypto.getRandomValues(new Uint8Array(16)),hash=await derive(b.password,salt);this.state.storage.sql.exec("INSERT INTO admins(username,password_hash,salt,role,enabled) VALUES(?,?,?,'admin',1) ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash,salt=excluded.salt,role='admin',enabled=1",b.username,hash,b64(salt));this.rows("INSERT INTO audit(action,detail) VALUES('admin.provisioned',?)",b.username);return json({ok:true,username:b.username,role:"admin"})}
-  if(p==="/v1/auth/login"&&request.method==="POST"){const b=await request.json() as any;const a=this.rows("SELECT * FROM admins WHERE username=? AND enabled=1",b.username)[0];if(!a||await derive(b.password,unb64(a.salt))!==a.password_hash)return json({detail:"Sai tài khoản hoặc mật khẩu"},401);const access_token=await token({sub:a.username,role:a.role,exp:Math.floor(Date.now()/1000)+86400},this.env.JWT_SECRET);return json({access_token,token_type:"bearer",role:a.role})}
-  const auth=request.headers.get("authorization")||"",claims=auth.startsWith("Bearer ")?await verifyJwt(auth.slice(7),this.env.JWT_SECRET):null;
-  const admin=!!claims;const role=claims?.role;
-  if(p.startsWith("/v1/")&&!admin)return json({detail:"Unauthorized"},401);
-  if(p==="/v1/auth/me")return json({username:claims.sub,role});
-  if(p==="/v1/dashboard")return json({bots:this.rows("SELECT COUNT(*) n FROM bots")[0].n,users:this.rows("SELECT COUNT(*) n FROM users")[0].n,campaigns:this.rows("SELECT COUNT(*) n FROM campaigns")[0].n,media:0});
-  if(p==="/v1/bots"&&request.method==="GET")return json(this.rows("SELECT id,name,username,enabled FROM bots ORDER BY id DESC"));
-  if(p==="/v1/bots"&&request.method==="POST"){if(!["admin","operator"].includes(role))return json({detail:"Forbidden"},403);const b=await request.json() as any;const test=await fetch("https://api.telegram.org/bot"+b.token+"/getMe");const me=await test.json() as any;if(!me.ok)return json({detail:"Token Telegram không hợp lệ"},400);const t=await encrypt(b.token,this.env.BOT_ENCRYPTION_KEY);this.state.storage.sql.exec("INSERT INTO bots(name,token_enc,username) VALUES(?,?,?)",b.name,t,me.result.username);const id=this.rows("SELECT last_insert_rowid() id")[0].id;const wh=await fetch("https://api.telegram.org/bot"+b.token+"/setWebhook",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({url:"https://hub.ocodejs.studio/telegram/"+id,secret_token:this.env.TELEGRAM_WEBHOOK_SECRET})});const wr=await wh.json() as any;if(!wr.ok){this.state.storage.sql.exec("DELETE FROM bots WHERE id=?",id);return json({detail:"Không thể đăng ký Telegram webhook: "+(wr.description||"unknown error")},502)}this.rows("INSERT INTO audit(action,detail) VALUES('bot.created',?)",String(id));return json({id,name:b.name,username:me.result.username,enabled:true})}
-  const botMatch=p.match(/^\/v1\/bots\/(\d+)$/);if(botMatch&&request.method==="PATCH"){const id=+botMatch[1];this.state.storage.sql.exec("UPDATE bots SET enabled=1-enabled WHERE id=?",id);return json({ok:true})}if(botMatch&&request.method==="DELETE"&&role==="admin"){this.state.storage.sql.exec("DELETE FROM bots WHERE id=?",+botMatch[1]);return json({ok:true})}
-  if(p==="/v1/users")return json(this.rows("SELECT * FROM users ORDER BY id DESC LIMIT 500"));
-  if(p==="/v1/campaigns"&&request.method==="GET")return json(this.rows("SELECT * FROM campaigns ORDER BY id DESC"));
-  if(p==="/v1/campaigns"&&request.method==="POST"){if(!["admin","operator"].includes(role))return json({detail:"Forbidden"},403);const b=await request.json() as any;const bot=this.rows("SELECT id FROM bots WHERE id=? AND enabled=1",b.bot_id)[0];if(!bot||(!b.message&&!b.media_id))return json({detail:"Bot hoặc nội dung không hợp lệ"},400);this.state.storage.sql.exec("INSERT INTO campaigns(bot_id,title,message,status,scheduled_at) VALUES(?,?,?,?,?)",b.bot_id,b.title,b.message||"","queued",b.scheduled_at||null);const id=this.rows("SELECT last_insert_rowid() id")[0].id;const recipients=this.rows("SELECT id,telegram_id FROM users WHERE bot_id=? AND status='active'",b.bot_id);for(const user of recipients){const job={campaignId:id,botId:b.bot_id,userId:user.id,telegramId:user.telegram_id,message:b.message||""};if(b.scheduled_at){this.state.storage.sql.exec("INSERT INTO deliveries(campaign_id,user_id) VALUES(?,?)",id,user.id)}else{await this.env.HUB_QUEUE.send(job);this.state.storage.sql.exec("INSERT INTO deliveries(campaign_id,user_id) VALUES(?,?)",id,user.id)}}this.state.storage.sql.exec("UPDATE campaigns SET status=? WHERE id=?",b.scheduled_at?"scheduled":"queued",id);return json({id,status:b.scheduled_at?"scheduled":"queued",scheduled_at:b.scheduled_at||null})}
-  const cancel=p.match(/^\/v1\/campaigns\/(\d+)\/cancel$/);if(cancel&&request.method==="POST"){this.state.storage.sql.exec("UPDATE campaigns SET status='cancelled' WHERE id=?",+cancel[1]);return json({ok:true})}
-  if(p==="/v1/audit")return json(this.rows("SELECT * FROM audit ORDER BY id DESC LIMIT 200"));
-  if(p==="/v1/media"&&request.method==="POST"){const f=await request.formData(),file=f.get("file");if(!(file instanceof File))return json({detail:"Missing file"},400);const id=crypto.randomUUID();await this.env.MEDIA.put(id,file.stream(),{httpMetadata:{contentType:file.type},customMetadata:{filename:file.name}});return json({id,filename:file.name,size:file.size,mime_type:file.type})}
-  const md=p.match(/^\/v1\/media\/([^/]+)\/download$/);if(md){const obj=await this.env.MEDIA.get(md[1]);if(!obj)return json({detail:"Not found"},404);return new Response(obj.body,{headers:{"content-type":obj.httpMetadata?.contentType||"application/octet-stream","content-disposition":'attachment; filename="'+(obj.customMetadata?.filename||"media")+'"'}})}
-  if(p==="/v1/media")return json((await this.env.MEDIA.list()).objects.map(x=>({id:x.key,filename:x.customMetadata?.filename||x.key,size:x.size})));
-  if(p.startsWith("/telegram/")&&request.method==="POST"){const id=Number(p.split("/").pop()),b=await request.json() as any,bot=this.rows("SELECT * FROM bots WHERE id=? AND enabled=1",id)[0];if(!bot)return json({ok:true});const msg=b.message;if(msg?.text?.startsWith("/start")){this.state.storage.sql.exec("INSERT INTO users(bot_id,telegram_id,username,first_name,status) VALUES(?,?,?,?, 'active') ON CONFLICT(bot_id,telegram_id) DO UPDATE SET status='active',username=excluded.username,first_name=excluded.first_name",id,String(msg.chat.id),msg.from?.username||null,msg.from?.first_name||null)}if(msg?.text?.startsWith("/stop"))this.state.storage.sql.exec("UPDATE users SET status='inactive' WHERE bot_id=? AND telegram_id=?",id,String(msg.chat.id));return json({ok:true})}
-  if(p==="/internal/delivery"&&request.method==="POST"){const b=await request.json() as any;const c=this.rows("SELECT c.id,c.message,b.token_enc FROM campaigns c JOIN bots b ON b.id=c.bot_id WHERE c.id=?",b.campaignId)[0];const u=this.rows("SELECT telegram_id FROM users WHERE id=?",b.userId)[0];if(!c||!u)return json({});return json({campaignId:c.id,userId:b.userId,telegramId:u.telegram_id,message:c.message,botToken:await decrypt(c.token_enc,this.env.BOT_ENCRYPTION_KEY)})}
-  if(p==="/internal/delivery-result"&&request.method==="POST"){const b=await request.json() as any;this.state.storage.sql.exec("UPDATE deliveries SET status=?,error=? WHERE campaign_id=? AND user_id=?",b.ok?"sent":"failed",b.error||null,b.campaignId,b.userId);this.state.storage.sql.exec("UPDATE campaigns SET sent_count=(SELECT COUNT(*) FROM deliveries WHERE campaign_id=? AND status='sent'),failed_count=(SELECT COUNT(*) FROM deliveries WHERE campaign_id=? AND status='failed') WHERE id=?",b.campaignId,b.campaignId,b.campaignId);return json({ok:true})}
-  if(p==="/internal/schedule"&&request.method==="POST"){const due=this.rows("SELECT * FROM campaigns WHERE status='scheduled' AND datetime(scheduled_at)<=datetime('now')");for(const c of due){const users=this.rows("SELECT id,telegram_id FROM users WHERE bot_id=? AND status='active'",c.bot_id);for(const u of users)await this.env.HUB_QUEUE.send({campaignId:c.id,botId:c.bot_id,userId:u.id,telegramId:u.telegram_id,message:c.message});this.state.storage.sql.exec("UPDATE campaigns SET status='queued' WHERE id=?",c.id)}return json({queued:due.length})}
-  return json({detail:"Not found"},404)
- }catch(e){return json({detail:e instanceof Error?e.message:"Internal error"},500)}}
-}for(const q of [
-    "CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY,username TEXT UNIQUE,password_hash TEXT,salt TEXT,role TEXT DEFAULT 'admin',enabled INTEGER DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
-    "CREATE TABLE IF NOT EXISTS bots(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,token_enc TEXT,username TEXT,enabled INTEGER DEFAULT 1)",
-    "CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER,telegram_id TEXT,username TEXT,first_name TEXT,status TEXT DEFAULT 'active',UNIQUE(bot_id,telegram_id))",
-    "CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER,title TEXT,message TEXT,status TEXT,scheduled_at TEXT,sent_count INTEGER DEFAULT 0,failed_count INTEGER DEFAULT 0)",
-    "CREATE TABLE IF NOT EXISTS deliveries(campaign_id INTEGER,user_id INTEGER,status TEXT DEFAULT 'pending',error TEXT,PRIMARY KEY(campaign_id,user_id))",
-    "CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT,action TEXT,detail TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
-  ])s.exec(q);});}
- rows(sql:string,...args:any[]){return this.state.storage.sql.exec(sql,...args).toArray() as any[]}
- async fetch(request:Request):Promise<Response>{const u=new URL(request.url),p=u.pathname;try{
-  if(p==="/health")return json({status:"ok",storage:"durable-object-sqlite"});
-  if(p==="/setup/admin"&&request.method==="POST"){if(request.headers.get("x-bootstrap-key")!==this.env.BOOTSTRAP_KEY||!this.env.BOOTSTRAP_KEY)return json({detail:"Invalid bootstrap key"},403);const b=await request.json() as any;if(!/^[a-zA-Z0-9_.-]{3,80}$/.test(b.username||"")||(b.password||"").length<12)return json({detail:"Username or password invalid (minimum 12 characters)"},400);const salt=crypto.getRandomValues(new Uint8Array(16)),hash=await derive(b.password,salt);this.state.storage.sql.exec("INSERT INTO admins(username,password_hash,salt,role,enabled) VALUES(?,?,?,'admin',1) ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash,salt=excluded.salt,role='admin',enabled=1",b.username,hash,b64(salt));this.rows("INSERT INTO audit(action,detail) VALUES('admin.provisioned',?)",b.username);return json({ok:true,username:b.username,role:"admin"})}
-  if(p==="/v1/auth/login"&&request.method==="POST"){const b=await request.json() as any;const a=this.rows("SELECT * FROM admins WHERE username=? AND enabled=1",b.username)[0];if(!a||await derive(b.password,unb64(a.salt))!==a.password_hash)return json({detail:"Sai tài khoản hoặc mật khẩu"},401);const access_token=await token({sub:a.username,role:a.role,exp:Math.floor(Date.now()/1000)+86400},this.env.JWT_SECRET);return json({access_token,token_type:"bearer",role:a.role})}
-  const auth=request.headers.get("authorization")||"",claims=auth.startsWith("Bearer ")?await verifyJwt(auth.slice(7),this.env.JWT_SECRET):null;
-  const admin=!!claims;const role=claims?.role;
-  if(p.startsWith("/v1/")&&!admin)return json({detail:"Unauthorized"},401);
-  if(p==="/v1/auth/me")return json({username:claims.sub,role});
-  if(p==="/v1/dashboard")return json({bots:this.rows("SELECT COUNT(*) n FROM bots")[0].n,users:this.rows("SELECT COUNT(*) n FROM users")[0].n,campaigns:this.rows("SELECT COUNT(*) n FROM campaigns")[0].n,media:0});
-  if(p==="/v1/bots"&&request.method==="GET")return json(this.rows("SELECT id,name,username,enabled FROM bots ORDER BY id DESC"));
-  if(p==="/v1/bots"&&request.method==="POST"){if(!["admin","operator"].includes(role))return json({detail:"Forbidden"},403);const b=await request.json() as any;const test=await fetch("https://api.telegram.org/bot"+b.token+"/getMe");const me=await test.json() as any;if(!me.ok)return json({detail:"Token Telegram không hợp lệ"},400);const t=await encrypt(b.token,this.env.BOT_ENCRYPTION_KEY);this.state.storage.sql.exec("INSERT INTO bots(name,token_enc,username) VALUES(?,?,?)",b.name,t,me.result.username);const id=this.rows("SELECT last_insert_rowid() id")[0].id;this.rows("INSERT INTO audit(action,detail) VALUES('bot.created',?)",String(id));return json({id,name:b.name,username:me.result.username,enabled:true})}
-  const botMatch=p.match(/^\/v1\/bots\/(\d+)$/);if(botMatch&&request.method==="PATCH"){const id=+botMatch[1];this.state.storage.sql.exec("UPDATE bots SET enabled=1-enabled WHERE id=?",id);return json({ok:true})}if(botMatch&&request.method==="DELETE"&&role==="admin"){this.state.storage.sql.exec("DELETE FROM bots WHERE id=?",+botMatch[1]);return json({ok:true})}
-  if(p==="/v1/users")return json(this.rows("SELECT * FROM users ORDER BY id DESC LIMIT 500"));
-  if(p==="/v1/campaigns"&&request.method==="GET")return json(this.rows("SELECT * FROM campaigns ORDER BY id DESC"));
-  if(p==="/v1/campaigns"&&request.method==="POST"){if(!["admin","operator"].includes(role))return json({detail:"Forbidden"},403);const b=await request.json() as any;const bot=this.rows("SELECT id FROM bots WHERE id=? AND enabled=1",b.bot_id)[0];if(!bot||(!b.message&&!b.media_id))return json({detail:"Bot hoặc nội dung không hợp lệ"},400);this.state.storage.sql.exec("INSERT INTO campaigns(bot_id,title,message,status,scheduled_at) VALUES(?,?,?,?,?)",b.bot_id,b.title,b.message||"","queued",b.scheduled_at||null);const id=this.rows("SELECT last_insert_rowid() id")[0].id;const recipients=this.rows("SELECT id,telegram_id FROM users WHERE bot_id=? AND status='active'",b.bot_id);for(const user of recipients){const job={campaignId:id,botId:b.bot_id,userId:user.id,telegramId:user.telegram_id,message:b.message||""};if(b.scheduled_at){this.state.storage.sql.exec("INSERT INTO deliveries(campaign_id,user_id) VALUES(?,?)",id,user.id)}else{await this.env.HUB_QUEUE.send(job);this.state.storage.sql.exec("INSERT INTO deliveries(campaign_id,user_id) VALUES(?,?)",id,user.id)}}this.state.storage.sql.exec("UPDATE campaigns SET status=? WHERE id=?",b.scheduled_at?"scheduled":"queued",id);return json({id,status:b.scheduled_at?"scheduled":"queued",scheduled_at:b.scheduled_at||null})}
-  const cancel=p.match(/^\/v1\/campaigns\/(\d+)\/cancel$/);if(cancel&&request.method==="POST"){this.state.storage.sql.exec("UPDATE campaigns SET status='cancelled' WHERE id=?",+cancel[1]);return json({ok:true})}
-  if(p==="/v1/audit")return json(this.rows("SELECT * FROM audit ORDER BY id DESC LIMIT 200"));
-  if(p==="/v1/media"&&request.method==="POST"){const f=await request.formData(),file=f.get("file");if(!(file instanceof File))return json({detail:"Missing file"},400);const id=crypto.randomUUID();await this.env.MEDIA.put(id,file.stream(),{httpMetadata:{contentType:file.type},customMetadata:{filename:file.name}});return json({id,filename:file.name,size:file.size,mime_type:file.type})}
-  const md=p.match(/^\/v1\/media\/([^/]+)\/download$/);if(md){const obj=await this.env.MEDIA.get(md[1]);if(!obj)return json({detail:"Not found"},404);return new Response(obj.body,{headers:{"content-type":obj.httpMetadata?.contentType||"application/octet-stream","content-disposition":'attachment; filename="'+(obj.customMetadata?.filename||"media")+'"'}})}
-  if(p==="/v1/media")return json((await this.env.MEDIA.list()).objects.map(x=>({id:x.key,filename:x.customMetadata?.filename||x.key,size:x.size})));
-  if(p.startsWith("/telegram/")&&request.method==="POST"){const id=Number(p.split("/").pop()),b=await request.json() as any,bot=this.rows("SELECT * FROM bots WHERE id=? AND enabled=1",id)[0];if(!bot)return json({ok:true});const msg=b.message;if(msg?.text?.startsWith("/start")){this.state.storage.sql.exec("INSERT INTO users(bot_id,telegram_id,username,first_name,status) VALUES(?,?,?,?, 'active') ON CONFLICT(bot_id,telegram_id) DO UPDATE SET status='active',username=excluded.username,first_name=excluded.first_name",id,String(msg.chat.id),msg.from?.username||null,msg.from?.first_name||null)}if(msg?.text?.startsWith("/stop"))this.state.storage.sql.exec("UPDATE users SET status='inactive' WHERE bot_id=? AND telegram_id=?",id,String(msg.chat.id));return json({ok:true})}
-  if(p==="/internal/delivery"&&request.method==="POST"){const b=await request.json() as any;const c=this.rows("SELECT c.id,c.message,b.token_enc FROM campaigns c JOIN bots b ON b.id=c.bot_id WHERE c.id=?",b.campaignId)[0];const u=this.rows("SELECT telegram_id FROM users WHERE id=?",b.userId)[0];if(!c||!u)return json({});return json({campaignId:c.id,userId:b.userId,telegramId:u.telegram_id,message:c.message,botToken:await decrypt(c.token_enc,this.env.BOT_ENCRYPTION_KEY)})}
-  if(p==="/internal/delivery-result"&&request.method==="POST"){const b=await request.json() as any;this.state.storage.sql.exec("UPDATE deliveries SET status=?,error=? WHERE campaign_id=? AND user_id=?",b.ok?"sent":"failed",b.error||null,b.campaignId,b.userId);this.state.storage.sql.exec("UPDATE campaigns SET sent_count=(SELECT COUNT(*) FROM deliveries WHERE campaign_id=? AND status='sent'),failed_count=(SELECT COUNT(*) FROM deliveries WHERE campaign_id=? AND status='failed') WHERE id=?",b.campaignId,b.campaignId,b.campaignId);return json({ok:true})}
-  if(p==="/internal/schedule"&&request.method==="POST"){const due=this.rows("SELECT * FROM campaigns WHERE status='scheduled' AND scheduled_at<=CURRENT_TIMESTAMP");for(const c of due){const users=this.rows("SELECT id,telegram_id FROM users WHERE bot_id=? AND status='active'",c.bot_id);for(const u of users)await this.env.HUB_QUEUE.send({campaignId:c.id,botId:c.bot_id,userId:u.id,telegramId:u.telegram_id,message:c.message});this.state.storage.sql.exec("UPDATE campaigns SET status='queued' WHERE id=?",c.id)}return json({queued:due.length})}
-  return json({detail:"Not found"},404)
- }catch(e){return json({detail:e instanceof Error?e.message:"Internal error"},500)}}
+  state: DurableObjectState;
+  env: Env;
+  constructor(state: DurableObjectState, env: Env) {
+    this.state = state;
+    this.env = env;
+    this.state.blockConcurrencyWhile(async () => {
+      const sql = this.state.storage.sql;
+      const statements = [
+        "CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY, username TEXT UNIQUE, password_hash TEXT, salt TEXT, role TEXT DEFAULT 'admin', enabled INTEGER DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS bots(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, token_enc TEXT, username TEXT, enabled INTEGER DEFAULT 1)",
+        "CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER, telegram_id TEXT, username TEXT, first_name TEXT, status TEXT DEFAULT 'active', UNIQUE(bot_id, telegram_id))",
+        "CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER, title TEXT, message TEXT, status TEXT, scheduled_at TEXT, sent_count INTEGER DEFAULT 0, failed_count INTEGER DEFAULT 0)",
+        "CREATE TABLE IF NOT EXISTS deliveries(campaign_id INTEGER, user_id INTEGER, status TEXT DEFAULT 'pending', error TEXT, PRIMARY KEY(campaign_id, user_id))",
+        "CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, detail TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
+      ];
+      for (const statement of statements) sql.exec(statement);
+    });
+  }
+  rows(sql: string, ...args: any[]) {
+    return this.state.storage.sql.exec(sql, ...args).toArray() as any[];
+  }
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    try {
+      if (path === "/health") return json({ status: "ok", storage: "durable-object-sqlite" });
+
+      if (path === "/setup/admin" && request.method === "POST") {
+        if (!this.env.BOOTSTRAP_KEY || request.headers.get("x-bootstrap-key") !== this.env.BOOTSTRAP_KEY) return json({ detail: "Invalid bootstrap key" }, 403);
+        if (this.rows("SELECT id FROM admins LIMIT 1").length) return json({ detail: "Admin bootstrap already completed" }, 409);
+        const body = await request.json() as any;
+        if (!/^[a-zA-Z0-9_.-]{3,80}$/.test(body.username || "") || (body.password || "").length < 12) return json({ detail: "Username invalid or password shorter than 12 characters" }, 400);
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const passwordHash = await derive(body.password, salt);
+        this.state.storage.sql.exec("INSERT INTO admins(username,password_hash,salt,role,enabled) VALUES(?,?,?,'admin',1)", body.username, passwordHash, b64(salt));
+        this.rows("INSERT INTO audit(action,detail) VALUES('admin.provisioned',?)", body.username);
+        return json({ ok: true, username: body.username, role: "admin" });
+      }
+
+      if (path === "/v1/auth/login" && request.method === "POST") {
+        const body = await request.json() as any;
+        const user = this.rows("SELECT * FROM admins WHERE username=? AND enabled=1", body.username)[0];
+        if (!user || await derive(body.password || "", unb64(user.salt)) !== user.password_hash) return json({ detail: "Sai tài khoản hoặc mật khẩu" }, 401);
+        const accessToken = await token({ sub: user.username, role: user.role, exp: Math.floor(Date.now() / 1000) + 86400 }, this.env.JWT_SECRET);
+        return json({ access_token: accessToken, token_type: "bearer", role: user.role });
+      }
+
+      const authorization = request.headers.get("authorization") || "";
+      const claims = authorization.startsWith("Bearer ") ? await verifyJwt(authorization.slice(7), this.env.JWT_SECRET) : null;
+      const role = claims?.role;
+      if (path.startsWith("/v1/") && !claims) return json({ detail: "Unauthorized" }, 401);
+      if (path === "/v1/auth/me") return json({ username: claims.sub, role });
+
+      if (path === "/v1/dashboard") return json({
+        bots: this.rows("SELECT COUNT(*) AS n FROM bots")[0].n,
+        users: this.rows("SELECT COUNT(*) AS n FROM users")[0].n,
+        campaigns: this.rows("SELECT COUNT(*) AS n FROM campaigns")[0].n,
+        media: 0
+      });
+
+      if (path === "/v1/admins" && request.method === "GET") {
+        if (role !== "admin") return json({ detail: "Forbidden" }, 403);
+        return json(this.rows("SELECT id,username,role,enabled,0 AS totp_enabled FROM admins ORDER BY id"));
+      }
+      if (path === "/v1/admins" && request.method === "POST") {
+        if (role !== "admin") return json({ detail: "Forbidden" }, 403);
+        const body = await request.json() as any;
+        if (!/^[a-zA-Z0-9_.-]{3,80}$/.test(body.username || "") || (body.password || "").length < 12) return json({ detail: "Invalid admin data" }, 400);
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        this.state.storage.sql.exec("INSERT INTO admins(username,password_hash,salt,role,enabled) VALUES(?,?,?,?,1)", body.username, await derive(body.password, salt), b64(salt), body.role || "operator");
+        return json({ id: this.rows("SELECT last_insert_rowid() AS id")[0].id, username: body.username, role: body.role || "operator", enabled: true });
+      }
+
+      if (path === "/v1/bots" && request.method === "GET") return json(this.rows("SELECT id,name,username,enabled FROM bots ORDER BY id DESC"));
+      if (path === "/v1/bots" && request.method === "POST") {
+        if (!["admin", "operator"].includes(role)) return json({ detail: "Forbidden" }, 403);
+        const body = await request.json() as any;
+        const test = await fetch("https://api.telegram.org/bot" + body.token + "/getMe");
+        const me = await test.json() as any;
+        if (!me.ok) return json({ detail: "Token Telegram không hợp lệ" }, 400);
+        const encryptedToken = await encrypt(body.token, this.env.BOT_ENCRYPTION_KEY);
+        this.state.storage.sql.exec("INSERT INTO bots(name,token_enc,username) VALUES(?,?,?)", body.name, encryptedToken, me.result.username);
+        const id = this.rows("SELECT last_insert_rowid() AS id")[0].id;
+        const webhook = await fetch("https://api.telegram.org/bot" + body.token + "/setWebhook", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ url: "https://hub.ocodejs.studio/telegram/" + id, secret_token: this.env.TELEGRAM_WEBHOOK_SECRET })
+        });
+        const webhookResult = await webhook.json() as any;
+        if (!webhookResult.ok) {
+          this.state.storage.sql.exec("DELETE FROM bots WHERE id=?", id);
+          return json({ detail: "Telegram webhook registration failed: " + (webhookResult.description || "unknown") }, 502);
+        }
+        this.rows("INSERT INTO audit(action,detail) VALUES('bot.created',?)", String(id));
+        return json({ id, name: body.name, username: me.result.username, enabled: true });
+      }
+      const botMatch = path.match(/^\/v1\/bots\/(\d+)$/);
+      if (botMatch && request.method === "PATCH") {
+        this.state.storage.sql.exec("UPDATE bots SET enabled=1-enabled WHERE id=?", Number(botMatch[1]));
+        return json({ ok: true });
+      }
+      if (botMatch && request.method === "DELETE" && role === "admin") {
+        this.state.storage.sql.exec("DELETE FROM bots WHERE id=?", Number(botMatch[1]));
+        return json({ ok: true });
+      }
+
+      if (path === "/v1/users") return json(this.rows("SELECT * FROM users ORDER BY id DESC LIMIT 500"));
+      if (path === "/v1/campaigns" && request.method === "GET") return json(this.rows("SELECT * FROM campaigns ORDER BY id DESC"));
+      if (path === "/v1/campaigns" && request.method === "POST") {
+        if (!["admin", "operator"].includes(role)) return json({ detail: "Forbidden" }, 403);
+        const body = await request.json() as any;
+        const bot = this.rows("SELECT id FROM bots WHERE id=? AND enabled=1", body.bot_id)[0];
+        if (!bot || (!body.message && !body.media_id)) return json({ detail: "Bot hoặc nội dung không hợp lệ" }, 400);
+        this.state.storage.sql.exec("INSERT INTO campaigns(bot_id,title,message,status,scheduled_at) VALUES(?,?,?,?,?)", body.bot_id, body.title, body.message || "", body.scheduled_at ? "scheduled" : "queued", body.scheduled_at || null);
+        const id = this.rows("SELECT last_insert_rowid() AS id")[0].id;
+        const recipients = this.rows("SELECT id,telegram_id FROM users WHERE bot_id=? AND status='active'", body.bot_id);
+        for (const user of recipients) {
+          this.state.storage.sql.exec("INSERT INTO deliveries(campaign_id,user_id) VALUES(?,?)", id, user.id);
+          if (!body.scheduled_at) await this.env.HUB_QUEUE.send({ campaignId: id, botId: body.bot_id, userId: user.id, telegramId: user.telegram_id, message: body.message || "" });
+        }
+        return json({ id, status: body.scheduled_at ? "scheduled" : "queued", scheduled_at: body.scheduled_at || null });
+      }
+      const cancel = path.match(/^\/v1\/campaigns\/(\d+)\/cancel$/);
+      if (cancel && request.method === "POST") {
+        this.state.storage.sql.exec("UPDATE campaigns SET status='cancelled' WHERE id=?", Number(cancel[1]));
+        return json({ ok: true });
+      }
+      if (path === "/v1/audit") return json(this.rows("SELECT * FROM audit ORDER BY id DESC LIMIT 200"));
+
+      if (path === "/v1/media" && request.method === "POST") {
+        const form = await request.formData();
+        const file = form.get("file");
+        if (!(file instanceof File)) return json({ detail: "Missing file" }, 400);
+        const id = crypto.randomUUID();
+        await this.env.MEDIA.put(id, file.stream(), { httpMetadata: { contentType: file.type }, customMetadata: { filename: file.name } });
+        return json({ id, filename: file.name, size: file.size, mime_type: file.type });
+      }
+      if (path === "/v1/media") {
+        const listed = await this.env.MEDIA.list();
+        return json(listed.objects.map(object => ({ id: object.key, filename: object.key, size: object.size })));
+      }
+      const mediaMatch = path.match(/^\/v1\/media\/([^/]+)\/download$/);
+      if (mediaMatch) {
+        const object = await this.env.MEDIA.get(mediaMatch[1]);
+        if (!object) return json({ detail: "Not found" }, 404);
+        return new Response(object.body, { headers: {
+          "content-type": object.httpMetadata?.contentType || "application/octet-stream",
+          "content-disposition": "attachment; filename=\"" + (object.customMetadata?.filename || "media") + "\""
+        }});
+      }
+
+      if (path.startsWith("/telegram/") && request.method === "POST") {
+        const botId = Number(path.split("/").pop());
+        const update = await request.json() as any;
+        const message = update.message;
+        const bot = this.rows("SELECT id FROM bots WHERE id=? AND enabled=1", botId)[0];
+        if (!bot) return json({ ok: true });
+        if (message?.text?.startsWith("/start")) {
+          this.state.storage.sql.exec(
+            "INSERT INTO users(bot_id,telegram_id,username,first_name,status) VALUES(?,?,?,?, 'active') ON CONFLICT(bot_id,telegram_id) DO UPDATE SET status='active',username=excluded.username,first_name=excluded.first_name",
+            botId, String(message.chat.id), message.from?.username || null, message.from?.first_name || null
+          );
+        }
+        if (message?.text?.startsWith("/stop")) this.state.storage.sql.exec("UPDATE users SET status='inactive' WHERE bot_id=? AND telegram_id=?", botId, String(message.chat.id));
+        return json({ ok: true });
+      }
+
+      if (path === "/internal/delivery" && request.method === "POST") {
+        const body = await request.json() as any;
+        const campaign = this.rows("SELECT c.id,c.message,b.token_enc FROM campaigns c JOIN bots b ON b.id=c.bot_id WHERE c.id=?", body.campaignId)[0];
+        const user = this.rows("SELECT telegram_id FROM users WHERE id=?", body.userId)[0];
+        if (!campaign || !user) return json({});
+        return json({ campaignId: campaign.id, userId: body.userId, telegramId: user.telegram_id, message: campaign.message, botToken: await decrypt(campaign.token_enc, this.env.BOT_ENCRYPTION_KEY) });
+      }
+      if (path === "/internal/delivery-result" && request.method === "POST") {
+        const body = await request.json() as any;
+        this.state.storage.sql.exec("UPDATE deliveries SET status=?,error=? WHERE campaign_id=? AND user_id=?", body.ok ? "sent" : "failed", body.error || null, body.campaignId, body.userId);
+        this.state.storage.sql.exec("UPDATE campaigns SET sent_count=(SELECT COUNT(*) FROM deliveries WHERE campaign_id=? AND status='sent'),failed_count=(SELECT COUNT(*) FROM deliveries WHERE campaign_id=? AND status='failed') WHERE id=?", body.campaignId, body.campaignId, body.campaignId);
+        return json({ ok: true });
+      }
+      if (path === "/internal/schedule" && request.method === "POST") {
+        const due = this.rows("SELECT * FROM campaigns WHERE status='scheduled' AND datetime(scheduled_at)<=datetime('now')");
+        for (const campaign of due) {
+          const users = this.rows("SELECT id,telegram_id FROM users WHERE bot_id=? AND status='active'", campaign.bot_id);
+          for (const user of users) {
+            this.state.storage.sql.exec("INSERT OR IGNORE INTO deliveries(campaign_id,user_id) VALUES(?,?)", campaign.id, user.id);
+            await this.env.HUB_QUEUE.send({ campaignId: campaign.id, botId: campaign.bot_id, userId: user.id, telegramId: user.telegram_id, message: campaign.message });
+          }
+          this.state.storage.sql.exec("UPDATE campaigns SET status='queued' WHERE id=?", campaign.id);
+        }
+        return json({ queued: due.length });
+      }
+      return json({ detail: "Not found" }, 404);
+    } catch (error) {
+      return json({ detail: error instanceof Error ? error.message : "Internal error" }, 500);
+    }
+  }
 }
