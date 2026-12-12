@@ -1,5 +1,5 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap');
-:root{font-family:'DM Sans',-apple-system,BlinkMacSystemFont,sans-serif;color:#f5f7fa;background:#050608;font-synthesis:none;text-rendering:optimizeLegibility;--bg:#07090d;--panel:rgba(15,18,25,.88);--line:rgba(226,232,240,.22);--muted:#929baa;--white:#f8fafc;--glow:rgba(95,130,255,.16}
+:root{font-family:'DM Sans',-apple-system,BlinkMacSystemFont,sans-serif;color:#f5f7fa;background:#050608;font-synthesis:none;text-rendering:optimizeLegibility;--bg:#07090d;--panel:rgba(15,18,25,.88);--line:rgba(226,232,240,.22);--muted:#929baa;--white:#f8fafc;--glow:rgba(95,130,255,.16)}
 *{box-sizing:border-box}
 html,body,#root{margin:0;min-width:320px;min-height:100%;background:#050608}
 body{min-height:100vh;background:radial-gradient(ellipse at 50% -15%,rgba(70,91,150,.22),transparent 46%),#050608}
