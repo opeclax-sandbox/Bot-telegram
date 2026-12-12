@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     auth_lockout_base_minutes: int = 15
     auth_lockout_max_minutes: int = 1440
     password_reset_ttl_minutes: int = 30
+    recovery_email_verification_ttl_minutes: int = 30
+    two_factor_backup_code_count: int = 10
     public_base_url: str = "http://localhost:8080"
     smtp_host: str | None = None
     smtp_port: int = 587
