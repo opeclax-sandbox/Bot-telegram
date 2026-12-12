@@ -36,10 +36,11 @@ Self-hosted control plane for multiple Telegram bots: admin dashboard, subscribe
 Create a bot with @BotFather and add its token in Dashboard → Bots. Enabled bots are started by the polling worker. Users must press /start before campaigns can reach them. /stop opts out.
 
 ## Features in this initial implementation
-- Database-backed admin accounts with admin/operator/viewer roles, bcrypt password hashes and revocable bearer JWT sessions.
+- Database-backed admin accounts with admin/operator/viewer roles, PBKDF2 password hashes and revocable bearer JWT sessions.
 - TOTP two-factor enrollment and login enforcement for accounts with 2FA enabled.
 - Redis-backed login/recovery rate limits, progressive account lockout after repeated failed password/2FA attempts, and single-use password-reset links with hashed tokens and session revocation.
-- Password recovery email is sent only to a configured recovery address configured for the admin account; SMTP must be configured before public release.
+- Password recovery is available only after the admin verifies ownership of the recovery email through a time-limited, single-use link. Verification and reset tokens are stored as hashes; recovery email delivery requires SMTP STARTTLS.
+- TOTP enrollment generates 10 one-time backup codes. Only hashes are stored; codes are shown once, consumed on use, and can be regenerated with a current Authenticator code.
 - Add, enable/disable and delete bots; bot tokens are encrypted at rest with Fernet.
 - Subscriber collection on /start and opt-out on /stop.
 - Immediate or scheduled campaigns through Celery/Redis, with media attachments, per-recipient delivery records, bounded retries, Telegram 429 backoff and blocked-user handling.
@@ -57,7 +58,10 @@ Create a bot with @BotFather and add its token in Dashboard → Bots. Enabled bo
 - GET/POST /v1/bots; PATCH/DELETE /v1/bots/{id}
 - GET /v1/users
 - GET/POST /v1/campaigns; POST /v1/campaigns/{id}/cancel
-- POST /v1/auth/2fa/setup and /v1/auth/2fa/enable
+- POST /v1/auth/recovery-email/request and /v1/auth/recovery-email/verify
+- GET /v1/auth/recovery-email/status
+- POST /v1/auth/2fa/setup, /v1/auth/2fa/enable, /v1/auth/2fa/disable
+- GET /v1/auth/2fa/status; POST /v1/auth/2fa/backup-codes/regenerate
 - GET/POST /v1/admins; PATCH /v1/admins/{id}/role and /disable
 - GET/POST /v1/media
 - GET /v1/media/{id}/download
@@ -66,4 +70,4 @@ Create a bot with @BotFather and add its token in Dashboard → Bots. Enabled bo
 ## Deployment and security notes
 This is a functional MVP foundation, not a production-audited release. Do not expose it directly to the public internet until a TLS reverse proxy, firewall rules, secure database credentials, encrypted backups and monitoring are configured. The dashboard is served by Nginx and proxies API requests internally; add HTTPS termination in front of it.
 
-Remaining production work includes external partner API keys, signed download URLs, malware scanning, object storage/MinIO, campaign pause/resume and live progress, backup monitoring/off-site replication, restore drills, SMTP delivery verification, and live tests against a dedicated Telegram test bot. HTTPS is provided by the optional Caddy profile; production DNS and firewall configuration are still operator responsibilities. Campaigns must only target people who opted in by pressing /start; never use the system for unsolicited spam.
+Remaining production work includes external partner API keys, signed download URLs, malware scanning, object storage/MinIO, campaign pause/resume and live progress, backup monitoring/off-site replication, restore drills, SMTP delivery verification, recovery-email ownership verification and 2FA backup-code operational testing, and live tests against a dedicated Telegram test bot. HTTPS is provided by the optional Caddy profile; production DNS and firewall configuration are still operator responsibilities. Campaigns must only target people who opted in by pressing /start; never use the system for unsolicited spam.
