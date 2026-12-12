@@ -2,7 +2,6 @@ import express from "express";
 import crypto from "node:crypto";
 import { TelegramClient, Api } from "telegram";
 import { StringSession } from "telegram/sessions/index.js";
-import { errors } from "telegram";
 
 const app = express();
 app.disable("x-powered-by");
@@ -99,12 +98,12 @@ app.post("/v1/mtproto/auth/verify", async (req, res) => {
   try {
     await ensureClient();
     if (!client || !phoneCodeHash) return res.status(409).json({ detail: "Hãy yêu cầu mã xác minh trước." });
-    await client.signIn({ phoneNumber: phone, phoneCodeHash, phoneCode: String(req.body.code || "").trim() });
+    await client.invoke(new Api.auth.SignIn({ phoneNumber: phone, phoneCodeHash, phoneCode: String(req.body.code || "").trim() }));
     authorized = true;
     await persist();
     res.json({ ok: true, authorized: true });
   } catch (e) {
-    if (e instanceof errors.SessionPasswordNeededError || e.errorMessage === "SESSION_PASSWORD_NEEDED") { await persist(); return res.json({ ok: true, passwordRequired: true }); }
+    if (e?.errorMessage === "SESSION_PASSWORD_NEEDED" || e?.message === "SESSION_PASSWORD_NEEDED") { await persist(); return res.json({ ok: true, passwordRequired: true }); }
     res.status(400).json({ detail: e.message });
   }
 });
@@ -112,7 +111,7 @@ app.post("/v1/mtproto/auth/password", async (req, res) => {
   try {
     await ensureClient();
     if (!client) return res.status(409).json({ detail: "Phiên đăng nhập chưa được khởi tạo." });
-    await client.signInWithPassword({ password: async () => String(req.body.password || "") });
+    await client.signInWithPassword({ apiId, apiHash: TELEGRAM_API_HASH }, { password: async () => String(req.body.password || ""), onError: () => true });
     authorized = true;
     await persist();
     res.json({ ok: true, authorized: true });
