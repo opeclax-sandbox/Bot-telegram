@@ -43,7 +43,7 @@ async function sessionStore(method, value) {
   return method === "GET" ? response.json() : null;
 }
 async function persist() {
-  await sessionStore("PUT", seal({ session: client?.session?.save() || "", phone }));
+  await sessionStore("PUT", seal({ session: client?.session?.save() || "", phone, phoneCodeHash }));
 }
 async function createClient(session = "") {
   const c = new TelegramClient(new StringSession(session), apiId, TELEGRAM_API_HASH, { connectionRetries: 5, useWSS: false });
@@ -56,6 +56,7 @@ async function ensureClient() {
   if (stored?.value) {
     const saved = unseal(stored.value);
     phone = saved.phone || "";
+    phoneCodeHash = saved.phoneCodeHash || "";
     client = await createClient(saved.session || "");
     authorized = await client.checkAuthorization();
   } else {
@@ -85,27 +86,31 @@ app.post("/v1/mtproto/auth/start", async (req, res) => {
   try {
     phone = String(req.body.phone || "").trim();
     if (!/^\+[1-9]\d{7,14}$/.test(phone)) return res.status(400).json({ detail: "Nhập số điện thoại quốc tế có mã quốc gia." });
+    if (client) await client.disconnect();
     client = await createClient("");
     const sent = await client.sendCode({ apiId, apiHash: TELEGRAM_API_HASH }, phone);
     phoneCodeHash = sent.phoneCodeHash;
     authorized = false;
+    await persist();
     res.json({ ok: true, deliveryType: sent.isCodeViaApp ? "app" : "telegram-selected", message: "Telegram đã gửi mã xác minh đến phương thức do Telegram lựa chọn." });
   } catch (e) { res.status(400).json({ detail: e.message }); }
 });
 app.post("/v1/mtproto/auth/verify", async (req, res) => {
   try {
+    await ensureClient();
     if (!client || !phoneCodeHash) return res.status(409).json({ detail: "Hãy yêu cầu mã xác minh trước." });
     await client.signIn({ phoneNumber: phone, phoneCodeHash, phoneCode: String(req.body.code || "").trim() });
     authorized = true;
     await persist();
     res.json({ ok: true, authorized: true });
   } catch (e) {
-    if (e instanceof errors.SessionPasswordNeededError || e.errorMessage === "SESSION_PASSWORD_NEEDED") return res.json({ ok: true, passwordRequired: true });
+    if (e instanceof errors.SessionPasswordNeededError || e.errorMessage === "SESSION_PASSWORD_NEEDED") { await persist(); return res.json({ ok: true, passwordRequired: true }); }
     res.status(400).json({ detail: e.message });
   }
 });
 app.post("/v1/mtproto/auth/password", async (req, res) => {
   try {
+    await ensureClient();
     if (!client) return res.status(409).json({ detail: "Phiên đăng nhập chưa được khởi tạo." });
     await client.signInWithPassword({ password: async () => String(req.body.password || "") });
     authorized = true;
