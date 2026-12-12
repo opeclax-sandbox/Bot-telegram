@@ -78,6 +78,8 @@ def send_recovery_email(recipient: str, token: str) -> None:
 def request_password_reset(data: PasswordResetRequestIn, request: Request, db: Session = Depends(get_db)):
     enforce_recovery_limit(request, "reset-request", 3, 3600)
     lookup = data.username_or_email.strip()
+    lookup_digest = hashlib.sha256(lookup.lower().encode()).hexdigest()
+    _rate_limit(f"auth:reset-target:{lookup_digest}", 3, 3600)
     user = db.scalar(select(AdminUser).where(
         (AdminUser.username == lookup) | (AdminUser.recovery_email == lookup)
     ))
