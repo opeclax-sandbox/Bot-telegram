@@ -62,6 +62,7 @@ const[archiveMessage,setArchiveMessage]=useState('');
 const[archiveFile,setArchiveFile]=useState(null);
 const[archiveProgress,setArchiveProgress]=useState(0);
 const[archiveBusy,setArchiveBusy]=useState(false);
+const[archiveUploadId,setArchiveUploadId]=useState(()=>localStorage.getItem('hub_r2_upload_id')||'');
 const[workflowForm,setWorkflowForm]=useState({name:'',trigger:'new_subscriber',instruction:''});
 const[workflowOutput,setWorkflowOutput]=useState({});
 const[workflows,setWorkflows]=useState([]);
@@ -108,7 +109,60 @@ useEffect(()=>{localStorage.setItem('hub_video_source_filter',videoSourceFilter)
 useEffect(()=>{localStorage.setItem('hub_video_favorites_only',String(videoFavoritesOnly))},[videoFavoritesOnly]);
 async function loadVideoSources(){try{setVideoSources(await req('/v1/video-sources'));}catch(e){setErr(e.message)}}
 async function loadArchiveJobs(){try{setArchiveJobs(await req('/v1/video-archive/jobs'));}catch(e){setErr(e.message)}}
-async function uploadArchiveVideo(e){e.preventDefault();if(!archiveFile||!archiveSource||!archiveMessage){setErr('Chọn nguồn, video và tệp cần lưu.');return}if(!window.confirm('Xác nhận video này do bạn sở hữu hoặc đã được chủ sở hữu cấp phép lưu trữ và phát trên website?'))return;setArchiveBusy(true);setArchiveProgress(0);setErr('');try{const body=new FormData();body.append('source_id',archiveSource);body.append('message_id',archiveMessage);body.append('rights_confirmed','true');body.append('file',archiveFile);await new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();xhr.open('POST',API+'/v1/video-archive/upload');xhr.setRequestHeader('Authorization','Bearer '+token);xhr.upload.onprogress=event=>{if(event.lengthComputable)setArchiveProgress(Math.round(event.loaded/event.total*100))};xhr.onload=()=>{let data={};try{data=JSON.parse(xhr.responseText||'{}')}catch{}if(xhr.status>=200&&xhr.status<300)resolve(data);else reject(Error(data.detail||'Không thể tải video lên R2'))};xhr.onerror=()=>reject(Error('Lỗi kết nối khi tải lên R2'));xhr.send(body)});setArchiveProgress(100);setArchiveFile(null);await loadArchiveJobs();await syncVideoCatalog();setErr('')}catch(error){setErr(error.message);await loadArchiveJobs()}finally{setArchiveBusy(false)}}
+async function uploadArchivePart(jobId,partNumber,blob,onProgress){
+ return new Promise((resolve,reject)=>{
+  const xhr=new XMLHttpRequest();
+  xhr.open('PUT',API+'/v1/video-archive/'+encodeURIComponent(jobId)+'/part?part_number='+partNumber);
+  xhr.setRequestHeader('Authorization','Bearer '+token);
+  xhr.setRequestHeader('Content-Type',archiveFile.type||'application/octet-stream');
+  xhr.upload.onprogress=event=>{if(event.lengthComputable)onProgress(event.loaded)};
+  xhr.onload=()=>{let data={};try{data=JSON.parse(xhr.responseText||'{}')}catch{}if(xhr.status>=200&&xhr.status<300)resolve(data);else reject(Error(data.detail||'Part '+partNumber+' tải thất bại'))};
+  xhr.onerror=()=>reject(Error('Mạng bị gián đoạn ở part '+partNumber+'. Phiên tải đã được giữ để tiếp tục.'));
+  xhr.ontimeout=()=>reject(Error('Part '+partNumber+' quá thời gian. Hãy bấm tiếp tục để thử lại.'));
+  xhr.timeout=120000;
+  xhr.send(blob);
+ });
+}
+async function cancelArchiveUpload(){if(!archiveUploadId)return;try{await req('/v1/video-archive/'+encodeURIComponent(archiveUploadId)+'/abort',{method:'DELETE'});localStorage.removeItem('hub_r2_upload_id');setArchiveUploadId('');setArchiveProgress(0);await loadArchiveJobs();setErr('Đã hủy phiên tải lên.')}catch(e){setErr(e.message)}}
+async function uploadArchiveVideo(e){
+ e.preventDefault();
+ if(!archiveFile||!archiveSource||!archiveMessage){setErr('Chọn nguồn, video và tệp cần lưu.');return}
+ if(!window.confirm('Xác nhận video này do bạn sở hữu hoặc đã được chủ sở hữu cấp phép lưu trữ và phát trên website?'))return;
+ setArchiveBusy(true);setArchiveProgress(0);setErr('');
+ try{
+  let jobId=archiveUploadId;
+  let status;
+  if(jobId){
+   status=await req('/v1/video-archive/'+encodeURIComponent(jobId));
+   if(status.source_id!==archiveSource||String(status.message_id)!==String(archiveMessage)||status.filename!==archiveFile.name||Number(status.size_bytes)!==archiveFile.size){
+    throw Error('Tệp hoặc video không khớp phiên đang dở. Hãy hủy phiên cũ rồi chọn đúng tệp ban đầu.');
+   }
+  }else{
+   status=await req('/v1/video-archive/init',{method:'POST',body:JSON.stringify({source_id:archiveSource,message_id:archiveMessage,filename:archiveFile.name,content_type:archiveFile.type,size_bytes:archiveFile.size,rights_confirmed:true})});
+   jobId=status.id;setArchiveUploadId(jobId);localStorage.setItem('hub_r2_upload_id',jobId);
+  }
+  const partSize=Number(status.part_size||10*1024*1024);
+  const partCount=Math.ceil(archiveFile.size/partSize);
+  const completed=new Map((status.parts||[]).map(part=>[Number(part.partNumber),part]));
+  const doneBytes=()=>Array.from(completed.keys()).reduce((sum,n)=>sum+Math.min(partSize,archiveFile.size-(n-1)*partSize),0);
+  setArchiveProgress(Math.floor(doneBytes()/archiveFile.size*100));
+  for(let partNumber=1;partNumber<=partCount;partNumber++){
+   if(completed.has(partNumber))continue;
+   const start=(partNumber-1)*partSize,end=Math.min(archiveFile.size,start+partSize);
+   const blob=archiveFile.slice(start,end);
+   const baseBytes=doneBytes();
+   const result=await uploadArchivePart(jobId,partNumber,blob,loaded=>setArchiveProgress(Math.min(99,Math.floor((baseBytes+loaded)/archiveFile.size*100))));
+   completed.set(partNumber,result.part);
+   setArchiveProgress(Math.min(99,Math.floor(doneBytes()/archiveFile.size*100)));
+   await loadArchiveJobs();
+  }
+  const parts=Array.from(completed.values()).sort((a,b)=>a.partNumber-b.partNumber);
+  await req('/v1/video-archive/'+encodeURIComponent(jobId)+'/complete',{method:'POST',body:JSON.stringify({parts})});
+  localStorage.removeItem('hub_r2_upload_id');setArchiveUploadId('');setArchiveProgress(100);setArchiveFile(null);
+  await loadArchiveJobs();await syncVideoCatalog();setErr('');
+ }catch(error){setErr(error.message+' Phiên multipart vẫn được giữ; chọn lại đúng tệp rồi bấm tiếp tục.');await loadArchiveJobs()}
+ finally{setArchiveBusy(false)}
+}
 async function syncVideoCatalog(){setVideoBusy(true);try{const result=await req('/v1/video-catalog?limit=100');setVideoCatalog(result);setErr('');}catch(e){setErr(e.message)}finally{setVideoBusy(false)}}
 async function loadMoreVideoHistory(sourceId){const source=videoCatalog.sources?.find(x=>x.source_id===sourceId);if(!source?.has_more||!source.next_offset_id)return;setVideoHistoryBusy(true);try{const page=await req('/v1/video-catalog?source_id='+encodeURIComponent(sourceId)+'&offset_id='+encodeURIComponent(source.next_offset_id)+'&limit=100');setVideoCatalog(old=>{const incoming=page.sources?.[0];if(!incoming)return old;const sources=old.sources.map(x=>{if(x.source_id!==sourceId)return x;const seen=new Set((x.items||[]).map(v=>v.id));const added=(incoming.items||[]).filter(v=>!seen.has(v.id));return {...x,items:[...(x.items||[]),...added],has_more:incoming.has_more,next_offset_id:incoming.next_offset_id,scanned_messages:(x.scanned_messages||0)+(incoming.scanned_messages||0),error:incoming.error||null}});return {...old,sources,total:sources.reduce((n,x)=>n+(x.items||[]).length,0)}});setErr('')}catch(e){setErr(e.message)}finally{setVideoHistoryBusy(false)}}
 async function loadAllVideoHistory(sourceIds=null){setVideoHistoryBusy(true);setVideoScanProgress('Đang chuẩn bị quét toàn bộ lịch sử…');try{let current=videoCatalog;const allowed=sourceIds?.length?new Set(sourceIds):null;const blocked=new Set();let pages=0;while(true){const pending=(current.sources||[]).filter(x=>x.accessible&&x.has_more&&x.next_offset_id&&(!allowed||allowed.has(x.source_id))&&!blocked.has(x.source_id));if(!pending.length)break;let progressed=false;for(const source of pending){try{setVideoScanProgress('Đang quét '+source.source_name+' · '+pages+' lượt trang đã xử lý');const page=await req('/v1/video-catalog?source_id='+encodeURIComponent(source.source_id)+'&offset_id='+encodeURIComponent(source.next_offset_id)+'&limit=100');const incoming=page.sources?.[0];if(!incoming){blocked.add(source.source_id);continue}const seen=new Set((source.items||[]).map(v=>v.id));const added=(incoming.items||[]).filter(v=>!seen.has(v.id));current={...current,sources:current.sources.map(x=>x.source_id===source.source_id?{...x,items:[...(x.items||[]),...added],has_more:incoming.has_more,next_offset_id:incoming.next_offset_id,scanned_messages:(x.scanned_messages||0)+(incoming.scanned_messages||0),error:incoming.error||null}:x)};current.total=current.sources.reduce((n,x)=>n+(x.items||[]).length,0);setVideoCatalog(current);pages++;progressed=true;if(incoming.error||(!incoming.has_more&&!incoming.next_offset_id))blocked.add(source.source_id);await new Promise(resolve=>setTimeout(resolve,250));}catch(error){blocked.add(source.source_id);current={...current,sources:current.sources.map(x=>x.source_id===source.source_id?{...x,error:error.message}:x)};setVideoCatalog(current)}}if(!progressed)break}setVideoCatalog(current);const remaining=(current.sources||[]).filter(x=>x.accessible&&x.has_more&&x.next_offset_id&&(!allowed||allowed.has(x.source_id)));setVideoScanProgress(remaining.length?'Đã dừng ở nguồn gặp lỗi; có thể bấm quét lại.':'Đã quét hết lịch sử của các nguồn được chọn.');setErr('')}catch(e){setErr(e.message);setVideoScanProgress('Quét bị gián đoạn; tiến độ đã lưu để tiếp tục.')}finally{setVideoHistoryBusy(false)}}
@@ -335,15 +389,15 @@ return created;})}}>
  <section className="panel"><h3>HTTP status</h3><div className="api-status-row"><b>200</b><span>Thành công</span></div><div className="api-status-row"><b>401</b><span>Thiếu, sai hoặc key đã thu hồi</span></div><div className="api-status-row"><b>404</b><span>Video không tồn tại hoặc chưa được duyệt phát</span></div><div className="api-status-row"><b>405</b><span>External API chỉ hỗ trợ GET</span></div></section>
  </>}
 {page==='archive'&&<>
- <section className="panel video-hub-head"><div className="video-hub-title"><div><small>R2 VIDEO STORAGE</small><h3><Database size={19}/> Kho lưu trữ video</h3></div><button type="button" className="video-subtle-button" onClick={()=>{loadArchiveJobs();loadVideoSources()}}>Làm mới</button></div><p>Tải lên video do mày sở hữu hoặc đã được cấp phép. File được lưu trong Cloudflare R2, không đưa vào GitHub. Mỗi file tối đa 95 MB ở chế độ tải trực tiếp.</p><div className="notice"><b>Kiểm soát quyền</b><p>Chỉ admin, nguồn đang bật và đã được xác nhận quyền mới được phép lưu. Việc xác nhận trong Dashboard không thay thế hợp đồng hoặc giấy phép của chủ sở hữu.</p></div></section>
+ <section className="panel video-hub-head"><div className="video-hub-title"><div><small>R2 VIDEO STORAGE</small><h3><Database size={19}/> Kho lưu trữ video</h3></div><button type="button" className="video-subtle-button" onClick={()=>{loadArchiveJobs();loadVideoSources()}}>Làm mới</button></div><p>Tải lên video do mày sở hữu hoặc đã được cấp phép. File được lưu trong Cloudflare R2, không đưa vào GitHub. Hỗ trợ multipart đến 100 GB, chia phần 10 MB và tiếp tục phần chưa xong khi mạng gián đoạn.</p><div className="notice"><b>Kiểm soát quyền</b><p>Chỉ admin, nguồn đang bật và đã được xác nhận quyền mới được phép lưu. Việc xác nhận trong Dashboard không thay thế hợp đồng hoặc giấy phép của chủ sở hữu.</p></div></section>
  {currentAdmin?.role==='admin'?<section className="panel"><h3>Tải video có giấy phép lên R2</h3><form onSubmit={uploadArchiveVideo} className="archive-upload-form">
  <label>Nguồn đã được xác nhận quyền</label><select value={archiveSource} onChange={e=>{setArchiveSource(e.target.value);setArchiveMessage('')}} required><option value="">Chọn nguồn</option>{videoSources.filter(x=>x.enabled&&x.rights_verified).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>
  <label>Video trong danh mục</label><select value={archiveMessage} onChange={e=>setArchiveMessage(e.target.value)} required><option value="">Chọn video</option>{(videoCatalog.sources||[]).filter(x=>x.source_id===archiveSource).flatMap(x=>x.items||[]).map(x=><option key={x.message_id} value={x.message_id}>{x.title||'Video'} · #{x.message_id}</option>)}</select>
  <label>Tệp video của mày</label><input type="file" accept="video/mp4,video/webm,video/quicktime,video/ogg,.mp4,.m4v,.mov,.webm,.ogv" onChange={e=>setArchiveFile(e.target.files?.[0]||null)} required/>
  {archiveFile&&<small>{archiveFile.name} · {(archiveFile.size/1048576).toFixed(1)} MB</small>}
  <label className="archive-confirm"><input type="checkbox" required/> Tôi xác nhận có quyền hợp pháp lưu trữ và phát tệp video này.</label>
- <button type="submit" disabled={archiveBusy||!archiveSource||!archiveMessage||!archiveFile}>{archiveBusy?'Đang tải lên…':'Tải lên kho R2'}</button>
- {archiveBusy&&<div className="archive-progress"><div><span>Tiến độ tải lên</span><b>{archiveProgress}%</b></div><progress max="100" value={archiveProgress}/></div>}
+ <button type="submit" disabled={archiveBusy||!archiveSource||!archiveMessage||!archiveFile}>{archiveBusy?'Đang tải từng phần…':archiveUploadId?'Tiếp tục tải lên':'Tải lên kho R2'}</button>{archiveUploadId&&!archiveBusy&&<button type="button" className="video-subtle-button" onClick={cancelArchiveUpload}>Hủy phiên tải dở</button>}
+ {archiveBusy&&<div className="archive-progress"><div><span>Tiến độ multipart</span><b>{archiveProgress}%</b></div><progress max="100" value={archiveProgress}/></div>}
  </form></section>:<section className="panel"><p>Chỉ tài khoản admin được tải video vào kho lưu trữ.</p></section>}
  <section className="panel"><div className="video-panel-heading"><h3>Hàng đợi và lịch sử tải lên</h3><span className="video-count">{archiveJobs.length} tác vụ</span></div>
  {archiveJobs.length?archiveJobs.map(job=><article className="archive-job" key={job.id}><div><b>{job.filename}</b><small>Nguồn {job.source_id} · Video #{job.message_id}</small><small>{(Number(job.size_bytes||0)/1048576).toFixed(1)} MB · {job.created_at?new Date(job.created_at+'Z').toLocaleString('vi-VN'):''}</small></div><div><span className={'archive-status '+job.status}>{job.status==='completed'?'Hoàn tất':job.status==='failed'?'Thất bại':job.status==='uploading'?'Đang tải':'Đang chờ'}</span><progress max="100" value={job.progress||0}/>{job.error&&<small className="error">{job.error}</small>}</div></article>):<p className="muted">Chưa có tác vụ tải lên.</p>}
