@@ -1,0 +1,121 @@
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+import pyotp
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.db import Base, get_db
+from app.models import AdminUser, Bot, BotUser, Campaign, Delivery
+from app import main, security, tasks
+from app.security import encrypt_secret
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main, "SessionLocal", TestingSession)
+    monkeypatch.setattr(security, "SessionLocal", TestingSession)
+    monkeypatch.setattr(main.settings, "media_dir", str(tmp_path))
+    def override_db():
+        db = TestingSession()
+        try:
+            yield db
+        finally:
+            db.close()
+    main.app.dependency_overrides[get_db] = override_db
+    with TestClient(main.app) as test_client:
+        yield test_client
+    main.app.dependency_overrides.clear()
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+
+def login(client, otp=None):
+    response = client.post("/v1/auth/login", json={
+        "username": "admin", "password": "test-password-that-is-long", "otp_code": otp
+    })
+    assert response.status_code == 200, response.text
+    return {"Authorization": "Bearer " + response.json()["access_token"]}
+
+def test_api_login_bootstrap_and_dashboard(client):
+    headers = login(client)
+    assert client.get("/v1/auth/me", headers=headers).json()["role"] == "admin"
+    assert client.get("/v1/dashboard", headers=headers).status_code == 200
+
+def test_totp_enrollment_requires_valid_code(client):
+    headers = login(client)
+    setup = client.post("/v1/auth/2fa/setup", headers=headers)
+    assert setup.status_code == 200
+    secret = setup.json()["secret"]
+    code = pyotp.TOTP(secret).now()
+    enabled = client.post("/v1/auth/2fa/enable", headers=headers, json={"code": code})
+    assert enabled.status_code == 200
+    assert client.post("/v1/auth/login", json={"username":"admin","password":"test-password-that-is-long"}).status_code == 401
+    assert client.post("/v1/auth/login", json={"username":"admin","password":"test-password-that-is-long","otp_code":pyotp.TOTP(secret).now()}).status_code == 200
+
+def test_viewer_cannot_list_admin_accounts(client):
+    headers = login(client)
+    created = client.post("/v1/admins", headers=headers, json={
+        "username": "read_only", "password": "another-long-password-123", "role": "viewer"
+    })
+    assert created.status_code == 200
+    viewer_login = client.post("/v1/auth/login", json={
+        "username": "read_only", "password": "another-long-password-123"
+    })
+    viewer_headers = {"Authorization": "Bearer " + viewer_login.json()["access_token"]}
+    assert client.get("/v1/admins", headers=viewer_headers).status_code == 403
+
+def test_scheduled_campaign_is_persisted(client, monkeypatch):
+    headers = login(client)
+    db = main.SessionLocal()
+    bot = Bot(name="test", token_encrypted=encrypt_secret("123456:fake-token-for-test"), enabled=True)
+    db.add(bot)
+    db.commit()
+    db.refresh(bot)
+    campaign = client.post("/v1/campaigns", headers=headers, json={
+        "bot_id": bot.id, "title": "Later", "message": "Hello",
+        "scheduled_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    })
+    assert campaign.status_code == 200, campaign.text
+    assert campaign.json()["status"] == "scheduled"
+    assert client.post(f"/v1/campaigns/{campaign.json()['id']}/cancel", headers=headers).json()["status"] == "cancelled"
+    db.close()
+
+def test_campaign_sender_retries_transient_error_and_records_delivery(monkeypatch):
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    Base.metadata.create_all(engine)
+    db = TestingSession()
+    bot = Bot(name="test", token_encrypted=encrypt_secret("123456:fake-token"), enabled=True)
+    db.add(bot); db.commit(); db.refresh(bot)
+    user = BotUser(bot_id=bot.id, telegram_id=12345, status="active")
+    db.add(user); db.commit(); db.refresh(user)
+    campaign = Campaign(bot_id=bot.id, title="test", message="hello", status="queued")
+    db.add(campaign); db.commit(); db.refresh(campaign)
+    db.close()
+    monkeypatch.setattr(tasks, "SessionLocal", TestingSession)
+    monkeypatch.setattr(tasks.asyncio, "sleep", lambda *_: _noop())
+    class FakeSession:
+        async def close(self): pass
+    class FakeTelegramBot:
+        def __init__(self, token): self.session = FakeSession(); self.calls = 0
+        async def send_message(self, chat_id, text):
+            self.calls += 1
+            if self.calls < 3: raise RuntimeError("temporary network error")
+    async def _noop(): return None
+    monkeypatch.setattr(tasks, "TgBot", FakeTelegramBot)
+    asyncio.run(tasks._send(campaign.id))
+    check = TestingSession()
+    row = check.query(Delivery).one()
+    final_campaign = check.get(Campaign, campaign.id)
+    assert row.status == "sent"
+    assert row.attempts == 3
+    assert final_campaign.sent_count == 1
+    assert final_campaign.status == "completed"
+    check.close()
+    Base.metadata.drop_all(engine)
+    engine.dispose()
