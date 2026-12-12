@@ -100,6 +100,8 @@ export class HubDatabase {
         "CREATE TABLE IF NOT EXISTS ai_workflow_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, workflow_id INTEGER NOT NULL, input_json TEXT, output_text TEXT, status TEXT NOT NULL, error TEXT, created_by TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS mtproto_account(id INTEGER PRIMARY KEY CHECK(id=1), phone TEXT, session_enc TEXT, pending_phone TEXT, pending_hash_enc TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS video_sources(source_id TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS video_catalog_items(source_id TEXT NOT NULL,message_id TEXT NOT NULL,source_name TEXT,title TEXT,date TEXT,duration_seconds INTEGER,size_bytes INTEGER,telegram_url TEXT,PRIMARY KEY(source_id,message_id))",
+        "CREATE TABLE IF NOT EXISTS video_source_cursors(source_id TEXT PRIMARY KEY,next_offset_id INTEGER,has_more INTEGER DEFAULT 0,scanned_messages INTEGER DEFAULT 0,accessible INTEGER DEFAULT 1,error TEXT,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, detail TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
       ];
       for (const statement of statements) sql.exec(statement);
@@ -417,15 +419,50 @@ export class HubDatabase {
         if (!sources.length) return json({ ok: true, sources: [], total: 0 });
         const base = this.env.MTPROTO_BRIDGE_URL;
         if (!base || !this.env.MTPROTO_BRIDGE_TOKEN) return json({ detail: "MTProto Bridge chưa cấu hình." }, 503);
+        const requestUrl = new URL(request.url);
+        const sourceId = requestUrl.searchParams.get("source_id");
         const catalogUrl = new URL("/v1/mtproto/catalog", base);
-        for (const key of ["source_id","offset_id","limit"]) { const value = new URL(request.url).searchParams.get(key); if (value) catalogUrl.searchParams.set(key, value); }
+        for (const key of ["source_id","offset_id","limit"]) { const value = requestUrl.searchParams.get(key); if (value) catalogUrl.searchParams.set(key, value); }
         const upstream = await fetch(catalogUrl, { headers: { "x-bridge-token": this.env.MTPROTO_BRIDGE_TOKEN }, cache: "no-store", signal: AbortSignal.timeout(60000) });
         const result = await upstream.json() as any;
         if (!upstream.ok) return json({ detail: result.detail || "Không lấy được danh mục Telegram." }, upstream.status);
         const active = new Set(sources.map((x:any) => x.id));
-        result.sources = (result.sources || []).filter((x:any) => active.has(x.source_id));
-        result.total = result.sources.reduce((n:number,x:any) => n + (x.items || []).length, 0);
-        return json(result);
+        const fetched = (result.sources || []).filter((x:any) => active.has(x.source_id));
+        for (const source of fetched) {
+          for (const item of (source.items || [])) {
+            this.state.storage.sql.exec(
+              "INSERT INTO video_catalog_items(source_id,message_id,source_name,title,date,duration_seconds,size_bytes,telegram_url) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_id,message_id) DO UPDATE SET source_name=excluded.source_name,title=excluded.title,date=excluded.date,duration_seconds=excluded.duration_seconds,size_bytes=excluded.size_bytes,telegram_url=excluded.telegram_url",
+              item.source_id, String(item.message_id), item.source_name, item.title, item.date, item.duration_seconds, item.size_bytes, item.telegram_url
+            );
+          }
+          if (sourceId) {
+            this.state.storage.sql.exec(
+              "INSERT INTO video_source_cursors(source_id,next_offset_id,has_more,scanned_messages,accessible,error,updated_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(source_id) DO UPDATE SET next_offset_id=excluded.next_offset_id,has_more=excluded.has_more,scanned_messages=video_source_cursors.scanned_messages+excluded.scanned_messages,accessible=excluded.accessible,error=excluded.error,updated_at=CURRENT_TIMESTAMP",
+              source.source_id, source.next_offset_id, source.has_more ? 1 : 0, source.scanned_messages || 0, source.accessible === false ? 0 : 1, source.error || null
+            );
+          } else {
+            const prior = this.rows("SELECT source_id FROM video_source_cursors WHERE source_id=?", source.source_id)[0];
+            if (prior) {
+              this.state.storage.sql.exec("UPDATE video_source_cursors SET accessible=?,error=?,updated_at=CURRENT_TIMESTAMP WHERE source_id=?", source.accessible === false ? 0 : 1, source.error || null, source.source_id);
+            } else {
+              this.state.storage.sql.exec(
+                "INSERT INTO video_source_cursors(source_id,next_offset_id,has_more,scanned_messages,accessible,error,updated_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+                source.source_id, source.next_offset_id, source.has_more ? 1 : 0, source.scanned_messages || 0, source.accessible === false ? 0 : 1, source.error || null
+              );
+            }
+          }
+        }
+        if (sourceId) {
+          result.sources = fetched;
+          result.total = fetched.reduce((n:number,x:any) => n + (x.items || []).length, 0);
+          return json(result);
+        }
+        const catalog = sources.map((source:any) => {
+          const cursor = this.rows("SELECT next_offset_id,has_more,scanned_messages,accessible,error FROM video_source_cursors WHERE source_id=?", source.id)[0];
+          const items = this.rows("SELECT source_id,source_name,message_id,title,date,duration_seconds,size_bytes,telegram_url FROM video_catalog_items WHERE source_id=? ORDER BY date DESC,message_id DESC", source.id);
+          return { source_id: source.id, source_name: source.name, accessible: cursor ? !!cursor.accessible : true, items: items.map((item:any) => ({ ...item, id: item.source_id + ":" + item.message_id, playback: "telegram" })), has_more: cursor ? !!cursor.has_more : false, next_offset_id: cursor?.next_offset_id || null, scanned_messages: cursor?.scanned_messages || 0, error: cursor?.error || null };
+        });
+        return json({ ok: true, sources: catalog, total: catalog.reduce((n:number,x:any) => n + x.items.length, 0), page_size: result.page_size || 100 });
       }
 
       if (path === "/v1/audit") return json(this.rows("SELECT * FROM audit ORDER BY id DESC LIMIT 200"));
