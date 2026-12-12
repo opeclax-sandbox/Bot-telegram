@@ -228,6 +228,41 @@ export class HubDatabase {
         this.rows("INSERT INTO audit(action,detail) VALUES('chat.connected',?)", String(chat.id));
         return json({ ...saved, bot_name: this.rows("SELECT name FROM bots WHERE id=?", bot.id)[0].name }, 201);
       }
+      const chatSendMatch = path.match(/^\\/v1\\/chats\\/(\\d+)\\/send$/);
+      if (chatSendMatch && request.method === "POST") {
+        if (!["admin", "operator"].includes(role)) return json({ detail: "Forbidden" }, 403);
+        const chatId = Number(chatSendMatch[1]);
+        const body = await request.json() as any;
+        const message = String(body.message || "").trim();
+        const mediaId = body.media_id ? String(body.media_id) : "";
+        if (!message && !mediaId) return json({ detail: "Nhập nội dung hoặc chọn media để gửi." }, 400);
+        if (message.length > 4096) return json({ detail: "Nội dung vượt quá 4096 ký tự." }, 400);
+        const chat = this.rows("SELECT c.id,c.chat_id,c.chat_type,b.token_enc FROM telegram_chats c JOIN bots b ON b.id=c.bot_id WHERE c.id=? AND b.enabled=1", chatId)[0];
+        if (!chat) return json({ detail: "Group/Channel không tồn tại hoặc bot đã tắt." }, 404);
+        const botToken = await decrypt(chat.token_enc, this.env.BOT_ENCRYPTION_KEY);
+        let response: Response;
+        if (mediaId) {
+          const object = await this.env.MEDIA.get(mediaId);
+          if (!object) return json({ detail: "Không tìm thấy media trong kho." }, 404);
+          const mime = object.httpMetadata?.contentType || "application/octet-stream";
+          const photo = mime.startsWith("image/");
+          const form = new FormData();
+          form.set("chat_id", chat.chat_id);
+          if (message) form.set("caption", message.slice(0, 1024));
+          form.set(photo ? "photo" : "document", new Blob([await object.arrayBuffer()], { type: mime }), object.customMetadata?.filename || "media");
+          response = await fetch("https://api.telegram.org/bot" + botToken + "/" + (photo ? "sendPhoto" : "sendDocument"), { method: "POST", body: form });
+        } else {
+          response = await fetch("https://api.telegram.org/bot" + botToken + "/sendMessage", {
+            method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ chat_id: chat.chat_id, text: message })
+          });
+        }
+        const result = await response.json() as any;
+        if (!result.ok) return json({ detail: "Telegram từ chối gửi: " + (result.description || "unknown") }, 502);
+        this.rows("INSERT INTO audit(action,detail) VALUES('chat.message_sent',?)", JSON.stringify({ chat_id: chat.chat_id, message_id: result.result?.message_id, media_id: mediaId || null }));
+        return json({ ok: true, message_id: result.result?.message_id, chat_id: chat.chat_id });
+      }
+
       const chatMatch = path.match(/^\/v1\/chats\/(\d+)$/);
       if (chatMatch && request.method === "DELETE") {
         if (role !== "admin") return json({ detail: "Forbidden" }, 403);
