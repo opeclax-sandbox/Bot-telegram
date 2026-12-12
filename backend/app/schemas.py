@@ -6,6 +6,9 @@ class LoginIn(BaseModel):
     password: str = Field(min_length=1, max_length=200)
     otp_code: str | None = None
 
+class RecoveryEmailIn(BaseModel):
+    email: EmailStr
+
 class PasswordResetRequestIn(BaseModel):
     username_or_email: str = Field(min_length=3, max_length=254)
 
