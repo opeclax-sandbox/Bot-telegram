@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
 set -eu
+if [ -f .env ]; then set -a; . ./.env; set +a; fi
 : "${BACKUP_ENCRYPTION_PASSPHRASE:?Set BACKUP_ENCRYPTION_PASSPHRASE in environment}"
 : "${1:?Usage: scripts/restore-db.sh backups/postgres-TIMESTAMP.dump.enc}"
 TMP="$(mktemp)"
