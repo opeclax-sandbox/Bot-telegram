@@ -89,7 +89,7 @@ def enable_2fa(data: OtpIn, admin=Depends(current_admin), db: Session = Depends(
 @app.post("/v1/auth/2fa/disable")
 def disable_2fa(data: OtpIn, admin=Depends(require_roles("admin")), db: Session = Depends(get_db)):
     user = db.get(AdminUser, admin["id"])
-    if not user.totp_secret or not pyotp.TOTP(user.totp_secret).verify(data.code, valid_window=1):
+    if not user.totp_secret or not pyotp.TOTP(decrypt_secret(user.totp_secret)).verify(data.code, valid_window=1):
         raise HTTPException(400, "Mã 2FA không hợp lệ")
     user.totp_enabled = False
     user.totp_secret = None
