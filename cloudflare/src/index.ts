@@ -49,6 +49,7 @@ export class HubDatabase {
         "CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER, title TEXT, message TEXT, media_id TEXT, status TEXT, scheduled_at TEXT, sent_count INTEGER DEFAULT 0, failed_count INTEGER DEFAULT 0)",
         "CREATE TABLE IF NOT EXISTS deliveries(campaign_id INTEGER, user_id INTEGER, status TEXT DEFAULT 'pending', error TEXT, PRIMARY KEY(campaign_id, user_id))",
         "CREATE TABLE IF NOT EXISTS telegram_chats(id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER NOT NULL, chat_id TEXT NOT NULL, title TEXT NOT NULL, username TEXT, chat_type TEXT NOT NULL, invite_link TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(bot_id,chat_id))",
+        "CREATE TABLE IF NOT EXISTS ai_workflows(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, trigger_type TEXT NOT NULL, instruction TEXT NOT NULL, status TEXT DEFAULT 'draft', created_by TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, detail TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
       ];
       for (const statement of statements) sql.exec(statement);
@@ -169,6 +170,29 @@ export class HubDatabase {
       }
       if (botMatch && request.method === "DELETE" && role === "admin") {
         this.state.storage.sql.exec("DELETE FROM bots WHERE id=?", Number(botMatch[1]));
+        return json({ ok: true });
+      }
+
+      if (path === "/v1/workflows" && request.method === "GET") {
+        return json(this.rows("SELECT id,name,trigger_type,instruction,status,created_by,created_at FROM ai_workflows ORDER BY id DESC"));
+      }
+      if (path === "/v1/workflows" && request.method === "POST") {
+        if (!["admin", "operator"].includes(role)) return json({ detail: "Forbidden" }, 403);
+        const body = await request.json() as any;
+        const name = String(body.name || "").trim();
+        const trigger = String(body.trigger_type || "manual");
+        const instruction = String(body.instruction || "").trim();
+        if (!name || name.length > 120 || !instruction || instruction.length > 8000 || !["new_subscriber","new_message","scheduled","manual"].includes(trigger)) return json({ detail: "Tên, chỉ dẫn hoặc loại kích hoạt không hợp lệ." }, 400);
+        this.state.storage.sql.exec("INSERT INTO ai_workflows(name,trigger_type,instruction,created_by) VALUES(?,?,?,?)", name, trigger, instruction, claims.sub);
+        const id = this.rows("SELECT last_insert_rowid() AS id")[0].id;
+        this.rows("INSERT INTO audit(action,detail) VALUES('workflow.drafted',?)", String(id));
+        return json(this.rows("SELECT id,name,trigger_type,instruction,status,created_by,created_at FROM ai_workflows WHERE id=?", id)[0], 201);
+      }
+      const workflowMatch = path.match(/^\/v1\/workflows\/(\d+)$/);
+      if (workflowMatch && request.method === "DELETE") {
+        if (role !== "admin") return json({ detail: "Forbidden" }, 403);
+        this.state.storage.sql.exec("DELETE FROM ai_workflows WHERE id=?", Number(workflowMatch[1]));
+        this.rows("INSERT INTO audit(action,detail) VALUES('workflow.deleted',?)", workflowMatch[1]);
         return json({ ok: true });
       }
 
