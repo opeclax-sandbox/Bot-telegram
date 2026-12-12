@@ -235,7 +235,7 @@ return created;})}}>
 <label>Số điện thoại quốc tế</label><input placeholder="+84901234567" autoComplete="tel" value={mtprotoForm.phone} onChange={e=>setMtprotoForm({...mtprotoForm,phone:e.target.value})} required/>
 <button type="submit" disabled={mtprotoBusy}>Gửi mã OTP</button>
 </form>}
-</details>}
+</details></div>}
 {mtprotoPhase==='qr'&&<div className="notice"><b>Đang chờ xác nhận trong Telegram</b><p>Mở Telegram trên thiết bị này, xác nhận đăng nhập rồi quay lại Hub.</p><a className="button" href={mtprotoQrLink} onClick={()=>{}} target="_self" rel="noreferrer">Mở ứng dụng Telegram</a><p>Nếu chưa tự chuyển, bấm nút trên. Hub sẽ tự kiểm tra trạng thái mỗi vài giây.</p><button type="button" className="text-action" onClick={()=>{setMtprotoPhase('phone');setMtprotoQrLink('')}}>Hủy đăng nhập</button></div>}
 {mtprotoPhase==='code'&&<form onSubmit={e=>{e.preventDefault();runMtproto('auth/verify',{phone:mtprotoForm.phone,code:mtprotoForm.code})}}>
 <label>Mã OTP Telegram</label><input autoComplete="one-time-code" value={mtprotoForm.code} onChange={e=>setMtprotoForm({...mtprotoForm,code:e.target.value})} required/>
