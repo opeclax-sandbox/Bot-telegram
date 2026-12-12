@@ -272,7 +272,7 @@ def download(media_id: int, db: Session = Depends(get_db)):
         raise HTTPException(404, "File không tồn tại")
     return FileResponse(path, media_type=item.mime_type, filename=item.filename)
 
-@app.get("/v1/audit", dependencies=[Depends(require_roles("admin"))])
+@app.get("/v1/audit", dependencies=[Depends(current_admin)])
 def logs(db: Session = Depends(get_db)):
     return [{"id": x.id, "action": x.action, "detail": x.detail, "created_at": x.created_at}
             for x in db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(200)).all()]
