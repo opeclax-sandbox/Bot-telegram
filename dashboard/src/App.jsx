@@ -32,7 +32,7 @@ const[twofa,setTwofa]=useState({secret:'',uri:'',code:''});
 const[schedule,setSchedule]=useState('');
 const[mediaId,setMediaId]=useState('');
 const[bot,setBot]=useState({name:'',token:''});
-const[chatForm,setChatForm]=useState({bot_id:'',chat_id:''});
+const[chatForm,setChatForm]=useState({bot_id:'',chat_id:'1006015662083'});
 const[mtprotoForm,setMtprotoForm]=useState({phone:'',code:'',password:'',title:'',about:'',kind:'group'});
 const[mtprotoPhase,setMtprotoPhase]=useState('phone');
 const[mtprotoStatus,setMtprotoStatus]=useState({authorized:false,chats:[]});
@@ -245,13 +245,13 @@ return created;})}}>
 </section>
 <section className="panel">
 <h3><MessageSquare size={17}/> Kết nối Group / Channel qua Bot API</h3>
-<p>Tạo Group hoặc Channel mới trực tiếp vẫn cần tài khoản Telegram được ủy quyền qua MTProto. Ở bước này, hãy tạo chat trong Telegram, thêm bot vào đó và cấp quyền quản trị; Hub sẽ xác minh quyền rồi quản lý danh sách tại đây.</p>
+<p>Nhập Chat ID cá nhân hoặc Group/Channel. Với Chat ID cá nhân 1006015662083 đã điền sẵn, hãy chọn bot và bảo đảm tài khoản Telegram đã mở bot rồi bấm Start. Với Group/Channel, thêm bot và cấp quyền quản trị.</p>
 <form onSubmit={e=>{e.preventDefault();act(async()=>{await req('/v1/chats',{method:'POST',body:JSON.stringify({bot_id:Number(chatForm.bot_id),chat_id:chatForm.chat_id})});setChatForm({bot_id:'',chat_id:''});await load()})}}>
 <label>Bot quản lý</label>
 <select value={chatForm.bot_id} onChange={e=>setChatForm({...chatForm,bot_id:e.target.value})} required><option value="">Chọn bot</option>{(data.bots||[]).filter(b=>b.enabled).map(b=><option key={b.id} value={b.id}>{b.name} · @{b.username}</option>)}</select>
 <label>Chat ID hoặc @username</label>
-<input placeholder="-1001234567890 hoặc @ten_channel" value={chatForm.chat_id} onChange={e=>setChatForm({...chatForm,chat_id:e.target.value})} required/>
-<p>Bot phải được thêm vào Group/Channel và có quyền quản trị. Hub dùng Telegram getChat/getChatMember để xác minh, không chấp nhận nhập tên giả.</p>
+<input placeholder="1006015662083 hoặc -1001234567890 hoặc @username" value={chatForm.chat_id} onChange={e=>setChatForm({...chatForm,chat_id:e.target.value})} required/>
+<p>Chat cá nhân: người dùng phải bấm Start với bot. Group/Channel: bot phải có quyền quản trị. Hub xác minh trực tiếp qua Telegram trước khi lưu.</p>
 <button type="submit">Xác minh và kết nối</button>
 </form>
 </section>
