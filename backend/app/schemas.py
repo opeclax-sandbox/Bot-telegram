@@ -26,7 +26,7 @@ class AdminIn(BaseModel):
     recovery_email: EmailStr | None = None
 
 class OtpIn(BaseModel):
-    code: str = Field(min_length=6, max_length=8)
+    code: str = Field(min_length=6, max_length=32)
 
 class BotIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
