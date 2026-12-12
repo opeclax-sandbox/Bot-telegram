@@ -14,9 +14,11 @@ jobs:
         with:
           node-version: 22
       - name: Build dashboard
-        run: npm run build:dashboard
+        run: |
+          npm --prefix dashboard install
+          npm --prefix dashboard run build
       - name: Install Wrangler and Worker types
-        run: npm install
+        run: npm --prefix cloudflare install
       - name: Typecheck and bundle Worker
         working-directory: cloudflare
         run: |
@@ -39,6 +41,7 @@ jobs:
             echo "Build/typecheck passed; deployment skipped until all required Actions secrets are configured."
           fi
       - name: Ensure Cloudflare resources
+        working-directory: cloudflare
         if: steps.readiness.outputs.ready == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -47,6 +50,7 @@ jobs:
           npx wrangler r2 bucket create telegram-hub-media || true
           npx wrangler queues create telegram-hub-campaigns || true
       - name: Set Worker runtime secrets
+        working-directory: cloudflare
         if: steps.readiness.outputs.ready == 'true'
         env:
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
@@ -61,6 +65,7 @@ jobs:
           printf '%s' "$BOOTSTRAP_KEY" | npx wrangler secret put BOOTSTRAP_KEY
           printf '%s' "$TELEGRAM_WEBHOOK_SECRET" | npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
       - name: Deploy Worker
+        working-directory: cloudflare
         if: steps.readiness.outputs.ready == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
