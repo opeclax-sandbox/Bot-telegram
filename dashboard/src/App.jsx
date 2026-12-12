@@ -72,7 +72,7 @@ async function checkHealth(){try{let r=await fetch(API+'/health');if(!r.ok)throw
 async function loadCurrentAdmin(){if(!token)return;try{setCurrentAdmin(await req('/v1/auth/me'))}catch{setCurrentAdmin(null)}}
 useEffect(()=>{load();checkHealth();loadCurrentAdmin()},[token]);
 useEffect(()=>{if(token&&page==='chats')runMtproto('status')},[token,page]);
-useEffect(()=>{if(!token||page!=='chats'||mtprotoPhase!=='qr')return;const timer=setInterval(()=>runMtproto('auth/qr/status'),3000);return()=>clearInterval(timer)},[token,page,mtprotoPhase]);
+useEffect(()=>{if(!token||page!=='chats'||(mtprotoPhase!=='qr'&&mtprotoPhase!=='password'))return;const timer=setInterval(()=>runMtproto('auth/qr/status'),3000);return()=>clearInterval(timer)},[token,page,mtprotoPhase]);
 useEffect(()=>{if(token&&page==='admins')loadAdmins()},[token,page]);
 async function signin(e){e.preventDefault();
 try{let j=await req('/v1/auth/login',{method:'POST',body:JSON.stringify({...login,otp_code:otp||null})});
@@ -102,12 +102,14 @@ async function runMtproto(path,body={}){
   }
   if(path==='auth/qr/status'){
    if(result.authorized){setMtprotoPhase('authorized');setMtprotoQrLink('');setMtprotoMessage('Đăng nhập Telegram thành công.');const status=await req('/v1/mtproto/status');setMtprotoStatus(status);}
-   else if(result.url){setMtprotoQrLink(result.url);}
-   else if(result.expired){setMtprotoPhase('phone');setMtprotoQrLink('');setMtprotoMessage('Liên kết đã hết hạn. Hãy tạo liên kết mới.');}
+   else if(result.passwordRequired){setMtprotoPhase('password');setMtprotoMessage('Telegram yêu cầu mật khẩu xác minh 2 bước.');}
+   else if(result.error){setMtprotoPhase('phone');setMtprotoQrLink('');setMtprotoMessage('Đăng nhập QR chưa hoàn tất: '+result.error);}
+   else if(result.url){setMtprotoQrLink(result.url);setMtprotoPhase('qr');}
+   else if(result.expired){setMtprotoPhase('phone');setMtprotoQrLink('');setMtprotoMessage('Liên kết đã hết hạn hoặc phiên đăng nhập đã dừng. Hãy tạo liên kết mới.');}
   }
   if(path==='auth/start'){setMtprotoPhase('code');setMtprotoMessage('Telegram đã gửi mã xác minh.');}
   if(path==='auth/verify'){if(result.passwordRequired){setMtprotoPhase('password');setMtprotoMessage('Tài khoản yêu cầu mật khẩu xác minh 2 bước.');}else if(result.authorized){setMtprotoPhase('authorized');setMtprotoMessage('Đăng nhập Telegram thành công.');const status=await req('/v1/mtproto/status');setMtprotoStatus(status);}}
-  if(path==='auth/password'){setMtprotoPhase('authorized');setMtprotoMessage('Xác minh 2 bước thành công.');const status=await req('/v1/mtproto/status');setMtprotoStatus(status);}
+  if(path==='auth/password'){if(result.pending){setMtprotoPhase('qr');setMtprotoMessage('Đã gửi xác minh 2 bước cho Telegram, đang hoàn tất đăng nhập...');}else{setMtprotoPhase('authorized');setMtprotoMessage('Xác minh 2 bước thành công.');const status=await req('/v1/mtproto/status');setMtprotoStatus(status);}}
   if(path==='auth/logout'){setMtprotoPhase('phone');setMtprotoQrLink('');setMtprotoStatus({authorized:false,chats:[]});setMtprotoForm({...mtprotoForm,code:'',password:''});setMtprotoMessage('Đã đăng xuất phiên Telegram.');}
   if(path==='chats'){setMtprotoStatus(old=>({...old,chats:[result.chat,...(old.chats||[])]}));setMtprotoForm({...mtprotoForm,title:'',about:''});setMtprotoMessage('Đã tạo '+(result.chat?.type==='channel'?'Channel':'Group')+' bằng MTProto.');}
  }catch(e){setMtprotoMessage(e.message||'MTProto request failed.');}
