@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import Base, get_db
-from app.models import AdminUser, Bot, BotUser, Campaign, Delivery
+from app.models import AdminUser, Bot, BotUser, Campaign, Delivery, RecoveryEmailVerification, TwoFactorBackupCode
 from app import main, security, tasks, auth_hardening
 from app.security import encrypt_secret
 
@@ -167,8 +167,14 @@ def test_password_recovery_requires_verified_email_and_revokes_sessions(client, 
                           json={"email": "admin-recovery@example.com"})
     assert pending.status_code == 200
     assert delivered["recipient"] == "admin-recovery@example.com"
+    db = main.SessionLocal()
+    stored_verification = db.query(RecoveryEmailVerification).one()
+    assert stored_verification.token_hash != delivered["token"]
+    assert len(stored_verification.token_hash) == 64
+    db.close()
     # Pending, unverified addresses cannot receive password reset links.
     client.post("/v1/auth/password-reset/request", json={"username_or_email": "admin"})
+    assert "reset_token" not in delivered
     assert client.post("/v1/auth/recovery-email/verify", headers=headers,
                        json={"token": "invalid-verification-token-value-123456"}).status_code == 400
     verified = client.post("/v1/auth/recovery-email/verify", headers=headers,
@@ -205,6 +211,12 @@ def test_2fa_backup_code_is_single_use_and_regeneration_revokes_old_codes(client
     codes = enabled.json()["backup_codes"]
     assert len(codes) == main.settings.two_factor_backup_code_count
     assert len(set(codes)) == len(codes)
+    db = main.SessionLocal()
+    stored_codes = db.query(TwoFactorBackupCode).all()
+    assert len(stored_codes) == len(codes)
+    assert all(row.code_hash not in codes for row in stored_codes)
+    assert all(len(row.code_hash) == 64 for row in stored_codes)
+    db.close()
     # A backup code is accepted as the second factor and consumed on successful login.
     first_login = client.post("/v1/auth/login", json={
         "username": "admin", "password": "test-password-that-is-long", "otp_code": codes[0]
