@@ -1,0 +1,1 @@
+{"name":"telegram-hub-cloudflare","private":true,"type":"module","scripts":{"build:dashboard":"npm --prefix dashboard install && npm --prefix dashboard run build","deploy":"wrangler deploy"},"devDependencies":{"wrangler":"^4.50.0","typescript":"^5.8.3"} }
