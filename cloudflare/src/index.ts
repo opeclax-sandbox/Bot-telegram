@@ -53,6 +53,7 @@ async function mtprotoBridge(request:Request,env:Env):Promise<Response>{
  else if(path==="auth/password"&&method==="POST") {target="auth/password";payload={password:payload.password}}
  else if(path==="auth/logout"&&method==="POST") {target="auth/logout";payload={}}
  else if(path==="chats"&&method==="POST") {target="chats";payload={title:payload.title,about:payload.about,kind:payload.type==="channel"?"channel":"group"}}
+ else if(path==="catalog"&&method==="GET")target="catalog";
  else if(path==="messages"&&method==="POST") {target="messages";payload}
  else return json({detail:"MTProto route not found"},404);
  try{
@@ -98,6 +99,7 @@ export class HubDatabase {
         "CREATE TABLE IF NOT EXISTS ai_workflows(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, trigger_type TEXT NOT NULL, instruction TEXT NOT NULL, status TEXT DEFAULT 'draft', created_by TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS ai_workflow_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, workflow_id INTEGER NOT NULL, input_json TEXT, output_text TEXT, status TEXT NOT NULL, error TEXT, created_by TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS mtproto_account(id INTEGER PRIMARY KEY CHECK(id=1), phone TEXT, session_enc TEXT, pending_phone TEXT, pending_hash_enc TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS video_sources(source_id TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, detail TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
       ];
       for (const statement of statements) sql.exec(statement);
@@ -396,6 +398,34 @@ export class HubDatabase {
         this.state.storage.sql.exec("UPDATE campaigns SET status='cancelled' WHERE id=?", Number(cancel[1]));
         return json({ ok: true });
       }
+      if (path === "/v1/video-sources" && request.method === "GET") {
+        const defaults = [{"name":"HC.Clip Messages","id":"-1001075710773311"},{"name":"HC.Clip Chat","id":"-1006015662083"},{"name":"HC Clip","id":"-1005614146810"},{"name":"HC.Clip","id":"-1005710773311"},{"name":"Video","id":"-1006061968652"},{"name":"51吃瓜官方2群-51短剧交流群","id":"-1003355917427"},{"name":"51吃瓜官方活动群","id":"-1003299386824"},{"name":"51吃瓜每日大赛交流群","id":"-1002801360893"},{"name":"问题反馈群","id":"-1004484122760"},{"name":"51吃瓜官方频道","id":"-1003739145235"},{"name":"JAV Movie","id":"-1003194524250"}];
+        for (const source of defaults) this.state.storage.sql.exec("INSERT OR IGNORE INTO video_sources(source_id,name,enabled) VALUES(?,?,1)", source.id, source.name);
+        return json(this.rows("SELECT source_id AS id,name,enabled FROM video_sources ORDER BY name"));
+      }
+      if (path.startsWith("/v1/video-sources/") && request.method === "PATCH") {
+        if (![ "admin", "operator" ].includes(role)) return json({ detail: "Forbidden" }, 403);
+        const sourceId = decodeURIComponent(path.slice("/v1/video-sources/".length));
+        const body = await request.json() as any;
+        if (typeof body.enabled !== "boolean") return json({ detail: "enabled must be boolean" }, 400);
+        this.state.storage.sql.exec("UPDATE video_sources SET enabled=? WHERE source_id=?", body.enabled ? 1 : 0, sourceId);
+        this.rows("INSERT INTO audit(action,detail) VALUES('video.source_toggled',?)", JSON.stringify({ source_id: sourceId, enabled: body.enabled }));
+        return json({ ok: true });
+      }
+      if (path === "/v1/video-catalog" && request.method === "GET") {
+        const sources = this.rows("SELECT source_id AS id,name,enabled FROM video_sources WHERE enabled=1 ORDER BY name");
+        if (!sources.length) return json({ ok: true, sources: [], total: 0 });
+        const base = this.env.MTPROTO_BRIDGE_URL;
+        if (!base || !this.env.MTPROTO_BRIDGE_TOKEN) return json({ detail: "MTProto Bridge chưa cấu hình." }, 503);
+        const upstream = await fetch(new URL("/v1/mtproto/catalog", base), { headers: { "x-bridge-token": this.env.MTPROTO_BRIDGE_TOKEN }, cache: "no-store", signal: AbortSignal.timeout(60000) });
+        const result = await upstream.json() as any;
+        if (!upstream.ok) return json({ detail: result.detail || "Không lấy được danh mục Telegram." }, upstream.status);
+        const active = new Set(sources.map((x:any) => x.id));
+        result.sources = (result.sources || []).filter((x:any) => active.has(x.source_id));
+        result.total = result.sources.reduce((n:number,x:any) => n + (x.items || []).length, 0);
+        return json(result);
+      }
+
       if (path === "/v1/audit") return json(this.rows("SELECT * FROM audit ORDER BY id DESC LIMIT 200"));
 
       if (path === "/v1/media" && request.method === "POST") {
