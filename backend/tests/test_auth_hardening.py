@@ -10,7 +10,7 @@ class FakeDB:
         pass
 
 def test_lockout_after_configured_failed_attempts():
-    user = AdminUser(username="test", password_hash="x", failed_login_attempts=settings.auth_lockout_threshold - 1)
+    user = AdminUser(username="test", password_hash="x", failed_login_attempts=settings.auth_lockout_threshold - 1, lockout_count=0)
     record_login_failure(user, FakeDB())
     assert user.failed_login_attempts == 0
     assert user.lockout_count == 1
