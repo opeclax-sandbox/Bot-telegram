@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .db import get_db
 from .models import AdminUser, PasswordResetToken, RecoveryEmailVerification, AuditLog, TwoFactorBackupCode
-from .schemas import PasswordResetRequestIn, PasswordResetConfirmIn, RecoveryEmailIn
+from .schemas import PasswordResetRequestIn, PasswordResetConfirmIn, RecoveryEmailIn, TokenIn
 from .security import current_admin
 from .security import hash_password
 
@@ -132,7 +132,7 @@ def request_recovery_email_verification(data: RecoveryEmailIn, request: Request,
     return {"message": "Đã gửi liên kết xác minh. Email chỉ được kích hoạt sau khi xác minh thành công."}
 
 @router.post("/recovery-email/verify")
-def verify_recovery_email(data: PasswordResetConfirmIn, admin=Depends(current_admin), db: Session = Depends(get_db)):
+def verify_recovery_email(data: TokenIn, admin=Depends(current_admin), db: Session = Depends(get_db)):
     verification = db.scalar(select(RecoveryEmailVerification).where(
         RecoveryEmailVerification.admin_id == admin["id"],
         RecoveryEmailVerification.token_hash == _token_digest(data.token),
