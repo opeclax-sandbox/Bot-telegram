@@ -15,9 +15,31 @@ jobs:
           node-version: 22
       - name: Build dashboard
         run: npm run build:dashboard
-      - name: Install Wrangler
+      - name: Install Wrangler and Worker types
         run: npm install
+      - name: Typecheck and bundle Worker
+        working-directory: cloudflare
+        run: |
+          npx tsc --noEmit
+          npx wrangler deploy --dry-run
+      - name: Check deployment secrets
+        id: readiness
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          BOT_KEY: ${{ secrets.BOT_ENCRYPTION_KEY }}
+          BOOTSTRAP: ${{ secrets.BOOTSTRAP_KEY }}
+          TG_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+        run: |
+          if [ -n "$CF_TOKEN" ] && [ -n "$CF_ACCOUNT" ] && [ -n "$JWT_SECRET" ] && [ -n "$BOT_KEY" ] && [ -n "$BOOTSTRAP" ] && [ -n "$TG_SECRET" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Build/typecheck passed; deployment skipped until all required Actions secrets are configured."
+          fi
       - name: Ensure Cloudflare resources
+        if: steps.readiness.outputs.ready == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -25,6 +47,7 @@ jobs:
           npx wrangler r2 bucket create telegram-hub-media || true
           npx wrangler queues create telegram-hub-campaigns || true
       - name: Set Worker runtime secrets
+        if: steps.readiness.outputs.ready == 'true'
         env:
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           BOT_ENCRYPTION_KEY: ${{ secrets.BOT_ENCRYPTION_KEY }}
@@ -38,6 +61,7 @@ jobs:
           printf '%s' "$BOOTSTRAP_KEY" | npx wrangler secret put BOOTSTRAP_KEY
           printf '%s' "$TELEGRAM_WEBHOOK_SECRET" | npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
       - name: Deploy Worker
+        if: steps.readiness.outputs.ready == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
