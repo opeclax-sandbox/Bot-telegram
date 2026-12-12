@@ -71,7 +71,7 @@ if(!token)return <main className="login">
 </form>
 <section className="panel">
 <h3>Khôi phục mật khẩu</h3>{resetToken?<form onSubmit={confirmPasswordReset}>
-<input type="password" minLength="12" placeholder="Mật khẩu mới (tối thiểu 12 ký tự)" value={resetPassword} onChange={e=>setResetPassword(e.target.value)} required/>
+<input type="password" minLength="8" placeholder="Mật khẩu mới (tối thiểu 8 ký tự)" value={resetPassword} onChange={e=>setResetPassword(e.target.value)} required/>
 <button>Đặt lại mật khẩu</button>
 </form>:<form onSubmit={requestPasswordReset}>
 <input placeholder="Tên đăng nhập hoặc email khôi phục" value={recovery} onChange={e=>setRecovery(e.target.value)} required/>
@@ -185,7 +185,7 @@ act(async()=>{await req('/v1/admins',{method:'POST',body:JSON.stringify({...admi
 setAdminForm({username:'',password:'',role:'operator',recovery_email:''});
 await loadAdmins()})}}>
 <input placeholder="Tên đăng nhập" value={adminForm.username} onChange={e=>setAdminForm({...adminForm,username:e.target.value})} required/>
-<input type="password" minLength="12" placeholder="Mật khẩu tối thiểu 12 ký tự" value={adminForm.password} onChange={e=>setAdminForm({...adminForm,password:e.target.value})} required/>
+<input type="password" minLength="8" placeholder="Mật khẩu tối thiểu 8 ký tự" value={adminForm.password} onChange={e=>setAdminForm({...adminForm,password:e.target.value})} required/>
 <input type="email" placeholder="Email khôi phục tài khoản" value={adminForm.recovery_email} onChange={e=>setAdminForm({...adminForm,recovery_email:e.target.value})}/>
 <select value={adminForm.role} onChange={e=>setAdminForm({...adminForm,role:e.target.value})}>
 <option value="operator">Operator</option>
