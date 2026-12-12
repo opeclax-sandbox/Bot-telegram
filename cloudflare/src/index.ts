@@ -48,6 +48,7 @@ export class HubDatabase {
         "CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER, telegram_id TEXT, username TEXT, first_name TEXT, status TEXT DEFAULT 'active', UNIQUE(bot_id, telegram_id))",
         "CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER, title TEXT, message TEXT, media_id TEXT, status TEXT, scheduled_at TEXT, sent_count INTEGER DEFAULT 0, failed_count INTEGER DEFAULT 0)",
         "CREATE TABLE IF NOT EXISTS deliveries(campaign_id INTEGER, user_id INTEGER, status TEXT DEFAULT 'pending', error TEXT, PRIMARY KEY(campaign_id, user_id))",
+        "CREATE TABLE IF NOT EXISTS telegram_chats(id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER NOT NULL, chat_id TEXT NOT NULL, title TEXT NOT NULL, username TEXT, chat_type TEXT NOT NULL, invite_link TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(bot_id,chat_id))",
         "CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, detail TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
       ];
       for (const statement of statements) sql.exec(statement);
@@ -168,6 +169,46 @@ export class HubDatabase {
       }
       if (botMatch && request.method === "DELETE" && role === "admin") {
         this.state.storage.sql.exec("DELETE FROM bots WHERE id=?", Number(botMatch[1]));
+        return json({ ok: true });
+      }
+
+      if (path === "/v1/chats" && request.method === "GET") {
+        return json(this.rows("SELECT c.id,c.bot_id,c.chat_id,c.title,c.username,c.chat_type,c.invite_link,c.created_at,b.name AS bot_name,b.username AS bot_username FROM telegram_chats c JOIN bots b ON b.id=c.bot_id ORDER BY c.id DESC"));
+      }
+      if (path === "/v1/chats" && request.method === "POST") {
+        if (!["admin", "operator"].includes(role)) return json({ detail: "Forbidden" }, 403);
+        const body = await request.json() as any;
+        const bot = this.rows("SELECT id,token_enc,username FROM bots WHERE id=? AND enabled=1", Number(body.bot_id))[0];
+        const chatId = String(body.chat_id || "").trim();
+        if (!bot || !chatId) return json({ detail: "Chọn bot đang hoạt động và nhập Chat ID hoặc @username của Group/Channel." }, 400);
+        const botToken = await decrypt(bot.token_enc, this.env.BOT_ENCRYPTION_KEY);
+        const chatResponse = await fetch("https://api.telegram.org/bot" + botToken + "/getChat?chat_id=" + encodeURIComponent(chatId));
+        const chatResult = await chatResponse.json() as any;
+        if (!chatResult.ok) return json({ detail: "Không tìm thấy Group/Channel. Hãy thêm bot vào chat và kiểm tra Chat ID. " + (chatResult.description || "") }, 400);
+        const chat = chatResult.result;
+        if (!["group", "supergroup", "channel"].includes(chat.type)) return json({ detail: "Chat được chọn không phải Group, Supergroup hoặc Channel." }, 400);
+        const meResponse = await fetch("https://api.telegram.org/bot" + botToken + "/getMe");
+        const meResult = await meResponse.json() as any;
+        const memberResponse = await fetch("https://api.telegram.org/bot" + botToken + "/getChatMember?chat_id=" + encodeURIComponent(String(chat.id)) + "&user_id=" + encodeURIComponent(String(meResult.result.id)));
+        const memberResult = await memberResponse.json() as any;
+        const status = memberResult.result?.status;
+        if (!memberResult.ok || !["administrator", "creator"].includes(status)) return json({ detail: "Bot phải được thêm vào Group/Channel và cấp quyền quản trị trước khi kết nối." }, 403);
+        let inviteLink = chat.invite_link || null;
+        if (!inviteLink && chat.type !== "channel") {
+          const inviteResponse = await fetch("https://api.telegram.org/bot" + botToken + "/exportChatInviteLink?chat_id=" + encodeURIComponent(String(chat.id)), { method: "POST" });
+          const inviteResult = await inviteResponse.json() as any;
+          if (inviteResult.ok) inviteLink = inviteResult.result;
+        }
+        this.state.storage.sql.exec("INSERT INTO telegram_chats(bot_id,chat_id,title,username,chat_type,invite_link) VALUES(?,?,?,?,?,?) ON CONFLICT(bot_id,chat_id) DO UPDATE SET title=excluded.title,username=excluded.username,chat_type=excluded.chat_type,invite_link=COALESCE(excluded.invite_link,telegram_chats.invite_link)", bot.id, String(chat.id), chat.title || chat.username || "Telegram chat", chat.username || null, chat.type, inviteLink);
+        const saved = this.rows("SELECT id,bot_id,chat_id,title,username,chat_type,invite_link,created_at FROM telegram_chats WHERE bot_id=? AND chat_id=?", bot.id, String(chat.id))[0];
+        this.rows("INSERT INTO audit(action,detail) VALUES('chat.connected',?)", String(chat.id));
+        return json({ ...saved, bot_name: this.rows("SELECT name FROM bots WHERE id=?", bot.id)[0].name }, 201);
+      }
+      const chatMatch = path.match(/^\/v1\/chats\/(\d+)$/);
+      if (chatMatch && request.method === "DELETE") {
+        if (role !== "admin") return json({ detail: "Forbidden" }, 403);
+        this.state.storage.sql.exec("DELETE FROM telegram_chats WHERE id=?", Number(chatMatch[1]));
+        this.rows("INSERT INTO audit(action,detail) VALUES('chat.disconnected',?)", chatMatch[1]);
         return json({ ok: true });
       }
 
