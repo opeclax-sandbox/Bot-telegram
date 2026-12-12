@@ -62,7 +62,7 @@ async function mtprotoBridge(request:Request,env:Env):Promise<Response>{
 export default {
  async fetch(request:Request,env:Env,ctx:ExecutionContext):Promise<Response>{
   const url=new URL(request.url);
-  if(url.pathname === "/internal/mtproto/session") {
+  if(url.pathname === "/v1/mtproto/session-store") {
    const supplied=request.headers.get("x-bridge-token")||"";
    if(!env.MTPROTO_BRIDGE_TOKEN || !constantTimeEqual(supplied,env.MTPROTO_BRIDGE_TOKEN)) return json({detail:"Unauthorized"},401);
    return api(env,request);
@@ -110,7 +110,7 @@ export class HubDatabase {
     const path = url.pathname;
     try {
       if (path === "/health") return json({ status: "ok", storage: "durable-object-sqlite" });
-      if (path === "/internal/mtproto/session") {
+      if (path === "/v1/mtproto/session-store") {
         if (request.method === "GET") {
           const row = this.rows("SELECT session_enc FROM mtproto_account WHERE id=1")[0];
           return row?.session_enc ? json({ value: row.session_enc }) : json({ value: null });
