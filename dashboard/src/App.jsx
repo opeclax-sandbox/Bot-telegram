@@ -1,5 +1,5 @@
 import React,{useEffect,useState}from'react';
-import {LayoutDashboard, Bot, Users, Send, Images, ClipboardList, Shield, LogOut, X, RefreshCw, Menu, Activity, Plus, ArrowUpRight, UserRound, KeyRound} from 'lucide-react';
+import {LayoutDashboard, Bot, Users, Send, Images, ClipboardList, Shield, LogOut, X, RefreshCw, Menu, Activity, Plus, ArrowUpRight, UserRound, KeyRound, MessageSquare, Radio, Workflow, Link2} from 'lucide-react';
 const API=import.meta.env.VITE_API_URL||'';
 export default function App(){const[token,setToken]=useState(localStorage.getItem('hub_token')||'');
 const[page,setPage]=useState('dashboard');
@@ -32,6 +32,9 @@ const[twofa,setTwofa]=useState({secret:'',uri:'',code:''});
 const[schedule,setSchedule]=useState('');
 const[mediaId,setMediaId]=useState('');
 const[bot,setBot]=useState({name:'',token:''});
+const[chatForm,setChatForm]=useState({bot_id:'',chat_id:''});
+const[workflowForm,setWorkflowForm]=useState({name:'',trigger:'new_subscriber',instruction:''});
+const[workflows,setWorkflows]=useState([]);
 const[c,setC]=useState({bot_id:'',title:'',message:''});
 async function req(path,opts={}){let h={...(opts.body instanceof FormData?{}:{'Content-Type':'application/json'}),...(token?{Authorization:'Bearer '+token}:{})};
 let r=await fetch(API+path,{...opts,headers:h});
@@ -50,7 +53,7 @@ a.click();
 a.remove();
 URL.revokeObjectURL(url)}catch(e){setErr(e.message)}}async function loadAdmins(){try{setAdmins(await req('/v1/admins'))}catch(e){setErr(e.message)}}async function load(){if(!token)return;
 setLoading(true);
-const keys=['dashboard','bots','users','campaigns','media','audit'];
+const keys=['dashboard','bots','users','campaigns','media','audit','chats'];
 try{
 const results=await Promise.allSettled(keys.map(k=>req('/v1/'+k)));
 const next={...data};const failed=[];
@@ -114,14 +117,14 @@ if(!token)return <main className="login">
 <small>Tài khoản quản trị được khởi tạo an toàn qua Cloudflare.</small>
 </section>}
 </main>;
-let nav=[['dashboard','Tổng quan'],['bots','Bots'],['users','Người dùng'],['campaigns','Chiến dịch'],['media','Media'],['profile','Hồ sơ cá nhân'],['audit','Nhật ký'],['admins','Quản trị']];
+let nav=[['dashboard','Tổng quan'],['bots','Bots'],['chats','Groups & Channels'],['users','Người dùng'],['campaigns','Chiến dịch'],['media','Media'],['workflows','AI Workflow'],['profile','Hồ sơ cá nhân'],['audit','Nhật ký'],['admins','Quản trị']];
 return <div className="app">
 {menuOpen&&<button className="menu-scrim" aria-label="Đóng menu" onClick={()=>setMenuOpen(false)}/>}
 <aside className={menuOpen?'navigation open':'navigation'} aria-label="Menu điều hướng">
 <div className="nav-brand"><span className="brand-mark">◈</span><div><b>Telegram Hub</b><small>CONTROL CENTER</small></div><button className="nav-close" onClick={()=>setMenuOpen(false)} aria-label="Đóng menu"><X size={18}/></button></div>
-<div className="nav-section"><small>WORKSPACE</small>{nav.slice(0,6).map(([id,n])=>
-<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({dashboard:<LayoutDashboard/>,bots:<Bot/>,users:<Users/>,campaigns:<Send/>,media:<Images/>,profile:<UserRound/>})[id]}</span><span className="nav-label">{n}</span></button>)}</div>
-<div className="nav-section"><small>SYSTEM</small>{nav.slice(6).map(([id,n])=>
+<div className="nav-section"><small>WORKSPACE</small>{nav.slice(0,8).map(([id,n])=>
+<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({dashboard:<LayoutDashboard/>,bots:<Bot/>,chats:<MessageSquare/>,users:<Users/>,campaigns:<Send/>,media:<Images/>,workflows:<Workflow/>,profile:<UserRound/>})[id]}</span><span className="nav-label">{n}</span></button>)}</div>
+<div className="nav-section"><small>SYSTEM</small>{nav.slice(8).map(([id,n])=>
 <button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{id==='audit'?<ClipboardList/>:<Shield/>}</span><span className="nav-label">{n}</span></button>)}</div>
 <div className="nav-bottom"><span className={'status-dot '+(health==='online'?'is-online':health==='offline'?'is-offline':'is-checking')}/><span>Cloudflare Worker</span><small>{health==='online'?'API ĐANG HOẠT ĐỘNG':health==='offline'?'API KHÔNG KẾT NỐI':'ĐANG KIỂM TRA API'}</small><button onClick={()=>{localStorage.removeItem('hub_token');setToken('');setMenuOpen(false)}}><LogOut size={15}/> Đăng xuất</button></div>
 </aside>
@@ -191,6 +194,37 @@ return created;})}}>
 <button onClick={()=>act(()=>req('/v1/bots/'+x.id,{method:'PATCH'}))}>{x.enabled?'Tắt':'Bật'}</button>
 <button onClick={()=>act(()=>req('/v1/bots/'+x.id,{method:'DELETE'}))}>Xóa</button>
 </>}/>
+</>}
+{page==='chats'&&<>
+<section className="panel">
+<h3><MessageSquare size={17}/> Kết nối Group / Channel</h3>
+<p>Tạo Group hoặc Channel mới trực tiếp vẫn cần tài khoản Telegram được ủy quyền qua MTProto. Ở bước này, hãy tạo chat trong Telegram, thêm bot vào đó và cấp quyền quản trị; Hub sẽ xác minh quyền rồi quản lý danh sách tại đây.</p>
+<form onSubmit={e=>{e.preventDefault();act(async()=>{await req('/v1/chats',{method:'POST',body:JSON.stringify({bot_id:Number(chatForm.bot_id),chat_id:chatForm.chat_id})});setChatForm({bot_id:'',chat_id:''});await load()})}}>
+<label>Bot quản lý</label>
+<select value={chatForm.bot_id} onChange={e=>setChatForm({...chatForm,bot_id:e.target.value})} required><option value="">Chọn bot</option>{(data.bots||[]).filter(b=>b.enabled).map(b=><option key={b.id} value={b.id}>{b.name} · @{b.username}</option>)}</select>
+<label>Chat ID hoặc @username</label>
+<input placeholder="-1001234567890 hoặc @ten_channel" value={chatForm.chat_id} onChange={e=>setChatForm({...chatForm,chat_id:e.target.value})} required/>
+<p>Bot phải được thêm vào Group/Channel và có quyền quản trị. Hub dùng Telegram getChat/getChatMember để xác minh, không chấp nhận nhập tên giả.</p>
+<button type="submit">Xác minh và kết nối</button>
+</form>
+</section>
+<Rows rows={data.chats} render={x=><>
+<b>{x.title}</b><span>{x.chat_type} · {x.bot_name||('Bot #'+x.bot_id)}</span><em>{x.username?'@'+x.username:x.chat_id}</em>{x.invite_link&&<a href={x.invite_link} target="_blank" rel="noreferrer">Liên kết mời ↗</a>}<button onClick={()=>act(()=>req('/v1/chats/'+x.id,{method:'DELETE'}))}>Ngắt kết nối</button>
+</>}/>
+</>}
+{page==='workflows'&&<>
+<section className="panel">
+<h3><Workflow size={17}/> AI Workflow Studio</h3>
+<p>Khu vực thiết kế luồng tự động hóa cho Telegram Hub. Các mẫu dưới đây là cấu hình khởi tạo; việc chạy AI thực tế cần kết nối runtime/model SDK và khóa API phía backend, không đặt khóa trong trình duyệt.</p>
+<form onSubmit={e=>{e.preventDefault();setWorkflows([...workflows,{...workflowForm,id:Date.now()}]);setWorkflowForm({name:'',trigger:'new_subscriber',instruction:''})}}>
+<label>Tên workflow</label><input placeholder="Ví dụ: Chào mừng thành viên mới" value={workflowForm.name} onChange={e=>setWorkflowForm({...workflowForm,name:e.target.value})} required/>
+<label>Sự kiện kích hoạt</label><select value={workflowForm.trigger} onChange={e=>setWorkflowForm({...workflowForm,trigger:e.target.value})}><option value="new_subscriber">Thành viên mới</option><option value="new_message">Tin nhắn mới</option><option value="scheduled">Theo lịch</option><option value="manual">Chạy thủ công</option></select>
+<label>Chỉ dẫn cho AI</label><textarea placeholder="Mô tả nhiệm vụ, quy tắc và kết quả mong muốn…" value={workflowForm.instruction} onChange={e=>setWorkflowForm({...workflowForm,instruction:e.target.value})} required/>
+<button type="submit">Thêm bản thiết kế workflow</button>
+</form>
+</section>
+<section className="panel"><h3>SDK / Runtime connection</h3><p><b>Trạng thái: chưa kết nối.</b> Apiway AI Workspace hiện có công cụ quản lý app và workflow trong tài khoản Apiway, nhưng chưa có SDK endpoint/credential được cấu hình cho Cloudflare Worker này. Tôi không tự nhận đã tích hợp SDK hoặc kích hoạt AI khi chưa có runtime thực tế.</p><p>Kiến trúc tích hợp sẽ đặt adapter ở Worker, lưu API key bằng Cloudflare secret, gọi model ở server-side và ghi log/audit cho từng lần chạy.</p></section>
+{workflows.length>0&&<Rows rows={workflows} render={x=><><b>{x.name}</b><span>{x.trigger.replaceAll('_',' ')}</span><em>{x.instruction}</em><button onClick={()=>setWorkflows(workflows.filter(w=>w.id!==x.id))}>Xóa bản nháp</button></>}/>}
 </>}
 {page==='users'&&<Rows rows={data.users} render={x=>
 <>
