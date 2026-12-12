@@ -51,7 +51,7 @@ services:
     command: ["celery", "-A", "app.tasks.celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
     env_file: .env
     depends_on:
-      db: {condition: service_healthy}
+      api: {condition: service_healthy}
       redis: {condition: service_healthy}
     restart: unless-stopped
   dashboard:
