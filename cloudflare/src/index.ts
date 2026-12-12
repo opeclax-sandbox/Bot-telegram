@@ -36,7 +36,20 @@ export default {
 };
 export class HubDatabase {
  state:DurableObjectState; env:Env;
- constructor(state:DurableObjectState,env:Env){this.state=state;this.env=env;this.state.blockConcurrencyWhile(async()=>{const s=this.state.storage.sql;s.exec(`CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY,username TEXT UNIQUE,password_hash TEXT,salt TEXT,role TEXT DEFAULT 'admin',enabled INTEGER DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS bots(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,token_enc TEXT,username TEXT,enabled INTEGER DEFAULT 1); CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER,telegram_id TEXT,username TEXT,first_name TEXT,status TEXT DEFAULT 'active',UNIQUE(bot_id,telegram_id)); CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER,title TEXT,message TEXT,status TEXT,scheduled_at TEXT,sent_count INTEGER DEFAULT 0,failed_count INTEGER DEFAULT 0); CREATE TABLE IF NOT EXISTS deliveries(campaign_id INTEGER,user_id INTEGER,status TEXT DEFAULT 'pending',error TEXT,PRIMARY KEY(campaign_id,user_id)); CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT,action TEXT,detail TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);`)});}
+ constructor(state:DurableObjectState,env:Env){
+  this.state=state;this.env=env;
+  this.state.blockConcurrencyWhile(async()=>{
+   const s=this.state.storage.sql;
+   for(const q of [
+    "CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY,username TEXT UNIQUE,password_hash TEXT,salt TEXT,role TEXT DEFAULT 'admin',enabled INTEGER DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE TABLE IF NOT EXISTS bots(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,token_enc TEXT,username TEXT,enabled INTEGER DEFAULT 1)",
+    "CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER,telegram_id TEXT,username TEXT,first_name TEXT,status TEXT DEFAULT 'active',UNIQUE(bot_id,telegram_id))",
+    "CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER,title TEXT,message TEXT,status TEXT,scheduled_at TEXT,sent_count INTEGER DEFAULT 0,failed_count INTEGER DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS deliveries(campaign_id INTEGER,user_id INTEGER,status TEXT DEFAULT 'pending',error TEXT,PRIMARY KEY(campaign_id,user_id))",
+    "CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT,action TEXT,detail TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
+   ])s.exec(q);
+  });
+ }
  rows(sql:string,...args:any[]){return this.state.storage.sql.exec(sql,...args).toArray() as any[]}
  async fetch(request:Request):Promise<Response>{const u=new URL(request.url),p=u.pathname;try{
   if(p==="/health")return json({status:"ok",storage:"durable-object-sqlite"});
