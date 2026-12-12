@@ -2,6 +2,7 @@ import React,{useEffect,useState}from'react';
 const API=import.meta.env.VITE_API_URL||'';
 export default function App(){const[token,setToken]=useState(localStorage.getItem('hub_token')||'');
 const[page,setPage]=useState('dashboard');
+const[authTabRecover,setAuthTabRecover]=useState(!!new URLSearchParams(window.location.hash.slice(1)).get('reset_token'));
 const[data,setData]=useState({});
 const[err,setErr]=useState('');
 const[login,setLogin]=useState({username:'admin',password:''});
@@ -61,22 +62,48 @@ setResetPassword('');
 window.history.replaceState({},'',window.location.pathname)}catch(e){setErr(e.message)}}async function act(fn){try{await fn();
 await load()}catch(e){setErr(e.message)}}
 if(!token)return <main className="login">
-<form onSubmit={signin}>
+<section className="login-brand">
+<small>CONTROL CENTER</small>
 <h1>Telegram Hub</h1>
-<p>Đăng nhập quản trị</p>{err&&<p className="error">{err}</p>}<input placeholder="Tài khoản" value={login.username} onChange={e=>setLogin({...login,username:e.target.value})}/>
-<input type="password" placeholder="Mật khẩu" value={login.password} onChange={e=>setLogin({...login,password:e.target.value})}/>
-
-<button>Đăng nhập</button>
-<small>Tài khoản quản trị được khởi tạo an toàn qua Cloudflare bootstrap.</small>
-</form>
-<section className="panel">
-<h3>Khôi phục mật khẩu</h3>{resetToken?<form onSubmit={confirmPasswordReset}>
-<input type="password" minLength="8" placeholder="Mật khẩu mới (tối thiểu 8 ký tự)" value={resetPassword} onChange={e=>setResetPassword(e.target.value)} required/>
+<p>Quản trị bot và hệ thống Telegram tập trung.</p>
+</section>
+<nav className="auth-tabs" aria-label="Tài khoản">
+<button type="button" className={!resetToken&&!authTabRecover?'active':''} onClick={()=>{setAuthTabRecover(false);setErr('')}}>Đăng nhập</button>
+<button type="button" className={authTabRecover||resetToken?'active':''} onClick={()=>{setAuthTabRecover(true);setErr('')}}>Lấy lại mật khẩu</button>
+</nav>
+{err&&<p className="error">{err}</p>}
+{resetToken?<section className="auth-card">
+<div className="auth-icon">↻</div>
+<h2>Đặt mật khẩu mới</h2>
+<p>Tạo mật khẩu mới có ít nhất 8 ký tự cho tài khoản của bạn.</p>
+<form onSubmit={confirmPasswordReset}>
+<input type="password" minLength="8" autoComplete="new-password" placeholder="Mật khẩu mới (tối thiểu 8 ký tự)" value={resetPassword} onChange={e=>setResetPassword(e.target.value)} required/>
 <button>Đặt lại mật khẩu</button>
-</form>:<form onSubmit={requestPasswordReset}>
-<input placeholder="Tên đăng nhập hoặc email khôi phục" value={recovery} onChange={e=>setRecovery(e.target.value)} required/>
-<button>Gửi liên kết khôi phục</button>
-</form>}</section>
+</form>
+</section>:authTabRecover?<section className="auth-card">
+<div className="auth-icon">✉</div>
+<h2>Khôi phục qua Gmail</h2>
+<p>Nhập email khôi phục đã liên kết với tài khoản. Hệ thống sẽ gửi hướng dẫn đặt lại mật khẩu nếu email hợp lệ.</p>
+<form onSubmit={requestPasswordReset}>
+<label htmlFor="recovery-email">Email khôi phục</label>
+<input id="recovery-email" type="email" autoComplete="email" placeholder="name@gmail.com" value={recovery} onChange={e=>setRecovery(e.target.value)} required/>
+<button>Gửi liên kết qua email</button>
+</form>
+<button type="button" className="text-action" onClick={()=>setAuthTabRecover(false)}>← Quay lại đăng nhập</button>
+</section>:<section className="auth-card">
+<div className="auth-icon">◈</div>
+<h2>Đăng nhập quản trị</h2>
+<p>Đăng nhập để quản lý bot, người dùng và chiến dịch.</p>
+<form onSubmit={signin}>
+<label htmlFor="login-username">Tên đăng nhập</label>
+<input id="login-username" autoComplete="username" placeholder="Tên đăng nhập" value={login.username} onChange={e=>setLogin({...login,username:e.target.value})}/>
+<label htmlFor="login-password">Mật khẩu</label>
+<input id="login-password" type="password" autoComplete="current-password" placeholder="Mật khẩu" value={login.password} onChange={e=>setLogin({...login,password:e.target.value})}/>
+<button>Đăng nhập</button>
+</form>
+<button type="button" className="text-action" onClick={()=>{setAuthTabRecover(true);setErr('')}}>Quên mật khẩu?</button>
+<small>Tài khoản quản trị được khởi tạo an toàn qua Cloudflare.</small>
+</section>}
 </main>;
 let nav=[['dashboard','Tổng quan'],['bots','Bots'],['users','Người dùng'],['campaigns','Chiến dịch'],['media','Media'],['audit','Nhật ký'],['admins','Quản trị']];
 return <div className="app">
