@@ -56,13 +56,38 @@ services:
       api: {condition: service_healthy}
       redis: {condition: service_healthy}
     restart: unless-stopped
-  dashboard:
-    build: ./dashboard
-    ports: ["${DASHBOARD_PORT:-8080}:80"]
+  celery-beat:
+    build: ./backend
+    command: ["celery", "-A", "app.tasks.celery_app", "beat", "--loglevel=INFO"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
     depends_on:
       api: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+  dashboard:
+    build: ./dashboard
+    ports: ["127.0.0.1:${DASHBOARD_PORT:-8080}:80"]
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN for HTTPS profile}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL for HTTPS profile}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [dashboard]
     restart: unless-stopped
 volumes:
   postgres_data:
   redis_data:
   media_data:
+  caddy_data:
+  caddy_config:
