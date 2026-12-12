@@ -74,7 +74,7 @@ setErr(failed.length?'Không tải được: '+failed.join(', ')+'. Hãy thử l
 async function checkHealth(){try{let r=await fetch(API+'/health');if(!r.ok)throw Error('API không phản hồi');let j=await r.json();setHealth(j.status==='ok'?'online':'offline')}catch(e){setHealth('offline')}}
 async function loadCurrentAdmin(){if(!token)return;try{setCurrentAdmin(await req('/v1/auth/me'))}catch{setCurrentAdmin(null)}}
 useEffect(()=>{load();checkHealth();loadCurrentAdmin()},[token]);
-useEffect(()=>{if(token&&page==='chats')runMtproto('status')},[token,page]);
+useEffect(()=>{if(token&&(page==='chats'||page==='videos'))runMtproto('status')},[token,page]);
 useEffect(()=>{if(!token||page!=='chats'||(mtprotoPhase!=='qr'&&mtprotoPhase!=='password'))return;const timer=setInterval(()=>runMtproto('auth/qr/status'),3000);return()=>clearInterval(timer)},[token,page,mtprotoPhase]);
 useEffect(()=>{if(token&&page==='admins')loadAdmins()},[token,page]);
 useEffect(()=>{if(token&&page==='videos'){loadVideoSources();}},[token,page]);
