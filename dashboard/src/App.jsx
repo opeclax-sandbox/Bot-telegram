@@ -111,13 +111,22 @@ setToken('')}}>Đăng xuất</button>
 </>}
 {page==='bots'&&<>
 <section className="panel">
-<h3>Thêm bot</h3>
+<h3>Tạo bot mới qua @BotFather</h3>
+<p>1. Mở BotFather trên Telegram và gửi lệnh <code>/newbot</code>.</p>
+<p>2. Đặt tên hiển thị và username kết thúc bằng <code>bot</code>.</p>
+<p>3. Sao chép API token BotFather cấp, quay lại đây để hoàn tất kết nối.</p>
+<a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="button">Mở @BotFather ↗</a>
+<hr/>
+<h3>Kết nối bot vào Telegram Hub</h3>
 <form onSubmit={e=>{e.preventDefault();
-act(async()=>{await req('/v1/bots',{method:'POST',body:JSON.stringify(bot)});
-setBot({name:'',token:''})})}}>
-<input placeholder="Tên bot" value={bot.name} onChange={e=>setBot({...bot,name:e.target.value})} required/>
-<input placeholder="Token từ @BotFather" value={bot.token} onChange={e=>setBot({...bot,token:e.target.value})} required/>
-<button>Thêm bot</button>
+act(async()=>{const created=await req('/v1/bots',{method:'POST',body:JSON.stringify(bot)});
+setBot({name:'',token:''});
+await load();
+return created;})}}>
+<input placeholder="Tên hiển thị của bot" value={bot.name} onChange={e=>setBot({...bot,name:e.target.value})} required/>
+<input type="password" autoComplete="off" placeholder="Dán token API từ @BotFather" value={bot.token} onChange={e=>setBot({...bot,token:e.target.value})} required/>
+<p>Hub sẽ kiểm tra token bằng Telegram getMe, mã hóa token khi lưu và tự đăng ký webhook. Token không được hiển thị lại sau khi lưu.</p>
+<button type="submit">Xác minh và kết nối bot</button>
 </form>
 </section>
 <Rows rows={data.bots} render={x=>
