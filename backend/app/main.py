@@ -14,7 +14,7 @@ from aiogram.exceptions import TelegramAPIError
 from .config import settings
 from .db import get_db, SessionLocal
 from .models import AdminUser, Bot, BotUser, Campaign, Media, AuditLog
-from .schemas import LoginIn, AdminIn, OtpIn, BotIn, CampaignIn
+from .schemas import LoginIn, AdminIn, OtpIn, BotIn, CampaignIn, RecoveryEmailIn
 from .security import current_admin, require_roles, issue_token, encrypt_secret, decrypt_secret, hash_password, verify_password
 from .tasks import send_campaign
 from .auth_hardening import router as auth_hardening_router, enforce_login_limits, record_login_failure
@@ -38,9 +38,13 @@ def bootstrap_admin():
             db.add(AdminUser(
                 username=settings.admin_username,
                 password_hash=hash_password(settings.admin_password),
+                recovery_email=settings.admin_recovery_email,
                 role="admin",
                 enabled=True,
             ))
+            db.commit()
+        elif not user.recovery_email and settings.admin_recovery_email:
+            user.recovery_email = settings.admin_recovery_email
             db.commit()
     finally:
         db.close()
@@ -84,6 +88,14 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
 @app.get("/v1/auth/me")
 def auth_me(admin=Depends(current_admin)):
     return admin
+
+@app.patch("/v1/auth/recovery-email")
+def set_recovery_email(data: RecoveryEmailIn, admin=Depends(current_admin), db: Session = Depends(get_db)):
+    user = db.get(AdminUser, admin["id"])
+    user.recovery_email = str(data.email)
+    db.commit()
+    audit(db, "auth.recovery_email_updated", user.username, admin["username"])
+    return {"recovery_email": user.recovery_email}
 
 @app.post("/v1/auth/2fa/setup")
 def setup_2fa(admin=Depends(current_admin), db: Session = Depends(get_db)):
