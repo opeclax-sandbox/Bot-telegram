@@ -273,7 +273,7 @@ app.get("/v1/mtproto/catalog", async (_req, res) => {
             source_name: source.name,
             message_id: m.id,
             title: String(m.message || "").trim().slice(0, 180) || "Video Telegram",
-            date: m.date ? new Date(m.date * 1000).toISOString() : null,
+            date: m.date ? new Date(m.date instanceof Date ? m.date.getTime() : Number(m.date) * 1000).toISOString() : null,
             duration_seconds: video?.duration || null,
             size_bytes: Number(doc.size || 0),
             telegram_url: "https://t.me/c/" + internalId + "/" + m.id,
