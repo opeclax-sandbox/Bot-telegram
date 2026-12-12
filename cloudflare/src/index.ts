@@ -66,7 +66,7 @@ export class HubDatabase {
         if (!this.env.BOOTSTRAP_KEY || request.headers.get("x-bootstrap-key") !== this.env.BOOTSTRAP_KEY) return json({ detail: "Invalid bootstrap key" }, 403);
         if (this.rows("SELECT id FROM admins LIMIT 1").length) return json({ detail: "Admin bootstrap already completed" }, 409);
         const body = await request.json() as any;
-        if (!/^[a-zA-Z0-9_.-]{3,80}$/.test(body.username || "") || (body.password || "").length < 12) return json({ detail: "Username invalid or password shorter than 12 characters" }, 400);
+        if (!/^[a-zA-Z0-9_.-]{3,80}$/.test(body.username || "") || (body.password || "").length < 8) return json({ detail: "Username invalid or password shorter than 8 characters" }, 400);
         const salt = crypto.getRandomValues(new Uint8Array(16));
         const passwordHash = await derive(body.password, salt);
         this.state.storage.sql.exec("INSERT INTO admins(username,password_hash,salt,role,enabled) VALUES(?,?,?,'admin',1)", body.username, passwordHash, b64(salt));
@@ -102,7 +102,7 @@ export class HubDatabase {
       if (path === "/v1/admins" && request.method === "POST") {
         if (role !== "admin") return json({ detail: "Forbidden" }, 403);
         const body = await request.json() as any;
-        if (!/^[a-zA-Z0-9_.-]{3,80}$/.test(body.username || "") || (body.password || "").length < 12) return json({ detail: "Invalid admin data" }, 400);
+        if (!/^[a-zA-Z0-9_.-]{3,80}$/.test(body.username || "") || (body.password || "").length < 8) return json({ detail: "Invalid admin data" }, 400);
         const salt = crypto.getRandomValues(new Uint8Array(16));
         this.state.storage.sql.exec("INSERT INTO admins(username,password_hash,salt,role,enabled) VALUES(?,?,?,?,1)", body.username, await derive(body.password, salt), b64(salt), body.role || "operator");
         return json({ id: this.rows("SELECT last_insert_rowid() AS id")[0].id, username: body.username, role: body.role || "operator", enabled: true });
