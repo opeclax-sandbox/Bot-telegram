@@ -42,7 +42,7 @@ def enforce_login_limits(request: Request, username: str) -> None:
     _rate_limit(f"auth:login:user:{user_digest}", settings.auth_login_username_limit, window)
 
 def enforce_recovery_limit(request: Request, action: str, limit: int, window: int) -> None:
-    ip = request.client.host if request.client else "unknown"
+    ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
     digest = hashlib.sha256(ip.encode()).hexdigest()
     _rate_limit(f"auth:{action}:ip:{digest}", limit, window)
 
