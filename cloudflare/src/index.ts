@@ -35,7 +35,7 @@ async function mtprotoBridge(request:Request,env:Env):Promise<Response>{
  if(!env.MTPROTO_BRIDGE_URL||!env.MTPROTO_BRIDGE_TOKEN)return json({detail:"MTProto Bridge chưa được triển khai hoặc chưa cấu hình. Giao diện đã sẵn sàng nhưng cần dịch vụ MTProto Node.js và hai biến cấu hình Bridge."},503);
  let base:URL;try{base=new URL(env.MTPROTO_BRIDGE_URL)}catch{return json({detail:"MTProto Bridge URL không hợp lệ."},503)}
  if(base.protocol!=="https:")return json({detail:"MTProto Bridge bắt buộc dùng HTTPS."},503);
- const path=new URL(request.url).pathname.replace(/^\/v1\/mtproto\/?/,"");
+ const path=new URL(request.url).pathname.split("/v1/mtproto/")[1]||"";
  const method=request.method;
  let target="",payload:any={};
  if(method!=="GET"){try{payload=await request.json()}catch{return json({detail:"JSON không hợp lệ"},400)}}
