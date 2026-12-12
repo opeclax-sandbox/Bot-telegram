@@ -89,8 +89,8 @@ def consume_backup_code(user: AdminUser, supplied: str | None, db: Session) -> b
     return result.rowcount == 1
 
 def send_recovery_email_verification(recipient: str, token: str) -> None:
-    if not all([settings.smtp_host, settings.smtp_from_email]):
-        raise RuntimeError("SMTP recovery email is not configured")
+    if not all([settings.smtp_host, settings.smtp_from_email, settings.smtp_starttls]):
+        raise RuntimeError("SMTP host, sender and STARTTLS are required for recovery email")
     url = f"{settings.public_base_url.rstrip('/')}/#verify_recovery={token}"
     message = EmailMessage()
     message["Subject"] = "Telegram Hub – Xác minh email khôi phục"
@@ -102,8 +102,7 @@ def send_recovery_email_verification(recipient: str, token: str) -> None:
         "Nếu bạn không thực hiện yêu cầu này, hãy bỏ qua email."
     )
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
-        if settings.smtp_starttls:
-            smtp.starttls()
+        smtp.starttls()
         if settings.smtp_username:
             smtp.login(settings.smtp_username, settings.smtp_password or "")
         smtp.send_message(message)
