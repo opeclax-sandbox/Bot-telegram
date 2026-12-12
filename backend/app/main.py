@@ -15,7 +15,7 @@ from .config import settings
 from .db import get_db, SessionLocal
 from .models import AdminUser, Bot, BotUser, Campaign, Media, AuditLog
 from .schemas import LoginIn, AdminIn, OtpIn, BotIn, CampaignIn
-from .security import current_admin, require_roles, issue_token, encrypt_secret, hash_password, verify_password
+from .security import current_admin, require_roles, issue_token, encrypt_secret, decrypt_secret, hash_password, verify_password
 from .tasks import send_campaign
 
 app = FastAPI(title=settings.app_name, version="1.1.0")
@@ -57,7 +57,7 @@ def login(data: LoginIn, db: Session = Depends(get_db)):
     if not user or not user.enabled or not verify_password(data.password, user.password_hash):
         raise HTTPException(401, "Sai tài khoản hoặc mật khẩu")
     if user.totp_enabled:
-        if not data.otp_code or not user.totp_secret or not pyotp.TOTP(user.totp_secret).verify(data.otp_code, valid_window=1):
+        if not data.otp_code or not user.totp_secret or not pyotp.TOTP(decrypt_secret(user.totp_secret)).verify(data.otp_code, valid_window=1):
             raise HTTPException(401, "Cần mã xác thực 2FA hợp lệ")
     return {"access_token": issue_token(user.username, user.id, user.role), "token_type": "bearer", "role": user.role}
 
@@ -71,7 +71,7 @@ def setup_2fa(admin=Depends(current_admin), db: Session = Depends(get_db)):
     if user.totp_enabled:
         raise HTTPException(409, "2FA đã được bật")
     secret = pyotp.random_base32()
-    user.totp_secret = secret
+    user.totp_secret = encrypt_secret(secret)
     db.commit()
     uri = pyotp.TOTP(secret).provisioning_uri(name=user.username, issuer_name=settings.admin_totp_issuer)
     return {"secret": secret, "otpauth_url": uri, "message": "Lưu secret an toàn, sau đó xác nhận bằng mã từ ứng dụng Authenticator."}
@@ -79,7 +79,7 @@ def setup_2fa(admin=Depends(current_admin), db: Session = Depends(get_db)):
 @app.post("/v1/auth/2fa/enable")
 def enable_2fa(data: OtpIn, admin=Depends(current_admin), db: Session = Depends(get_db)):
     user = db.get(AdminUser, admin["id"])
-    if not user.totp_secret or not pyotp.TOTP(user.totp_secret).verify(data.code, valid_window=1):
+    if not user.totp_secret or not pyotp.TOTP(decrypt_secret(user.totp_secret)).verify(data.code, valid_window=1):
         raise HTTPException(400, "Mã 2FA không hợp lệ")
     user.totp_enabled = True
     db.commit()
