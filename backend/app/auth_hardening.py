@@ -114,6 +114,12 @@ def request_recovery_email_verification(data: RecoveryEmailIn, request: Request,
     email = str(data.email).strip().lower()
     _rate_limit(f"auth:recovery-email-target:{hashlib.sha256(email.encode()).hexdigest()}", 3, 3600)
     user = db.get(AdminUser, admin["id"])
+    existing = db.scalar(select(AdminUser).where(
+        AdminUser.id != user.id,
+        (AdminUser.recovery_email == email) | (AdminUser.pending_recovery_email == email)
+    ))
+    if existing:
+        raise HTTPException(409, "Email này đã được gắn với một tài khoản quản trị khác.")
     raw_token = secrets.token_urlsafe(40)
     db.execute(delete(RecoveryEmailVerification).where(RecoveryEmailVerification.admin_id == user.id))
     user.pending_recovery_email = email
@@ -131,7 +137,8 @@ def request_recovery_email_verification(data: RecoveryEmailIn, request: Request,
     return {"message": "Đã gửi liên kết xác minh. Email chỉ được kích hoạt sau khi xác minh thành công."}
 
 @router.post("/recovery-email/verify")
-def verify_recovery_email(data: TokenIn, admin=Depends(current_admin), db: Session = Depends(get_db)):
+def verify_recovery_email(data: TokenIn, request: Request, admin=Depends(current_admin), db: Session = Depends(get_db)):
+    enforce_recovery_limit(request, "recovery-email-verify", 10, 3600)
     verification = db.scalar(select(RecoveryEmailVerification).where(
         RecoveryEmailVerification.admin_id == admin["id"],
         RecoveryEmailVerification.token_hash == _token_digest(data.token),
