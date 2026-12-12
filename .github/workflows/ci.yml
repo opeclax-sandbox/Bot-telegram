@@ -13,7 +13,7 @@ jobs:
         with: {python-version: '3.12'}
       - run: pip install -r backend/requirements.txt
       - run: python -m compileall -q backend/app backend/alembic
-      - run: cd backend && pytest -q
+      - run: PYTHONPATH=backend pytest -q backend/tests
       - run: cp .env.example .env && docker compose config --quiet
   dashboard:
     runs-on: ubuntu-latest
