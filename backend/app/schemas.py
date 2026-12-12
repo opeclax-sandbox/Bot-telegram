@@ -21,6 +21,6 @@ class BotIn(BaseModel):
 class CampaignIn(BaseModel):
     bot_id: int
     title: str = Field(min_length=1, max_length=180)
-    message: str = Field(default="", max_length=1024)
+    message: str = Field(default="", max_length=4096)
     media_id: int | None = None
     scheduled_at: datetime | None = None
