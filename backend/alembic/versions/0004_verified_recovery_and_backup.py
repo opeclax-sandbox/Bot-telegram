@@ -2,7 +2,7 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0004_verified_recovery_and_backup"
+revision = "0004_recovery_2fa"
 down_revision = "0003_auth_hardening"
 branch_labels = None
 depends_on = None
