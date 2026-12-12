@@ -6,7 +6,7 @@ from aiogram import Bot as TgBot
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter, TelegramBadRequest
 from aiogram.types import FSInputFile
 from celery import Celery
-from sqlalchemy import select
+from sqlalchemy import select, func
 
 from .config import settings
 from .db import SessionLocal
