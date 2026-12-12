@@ -21,6 +21,12 @@ const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,
 const b64=(bytes:Uint8Array)=>btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 const unb64=(s:string)=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
 const enc=new TextEncoder();
+function constantTimeEqual(a:string,b:string){
+ const x=enc.encode(a), y=enc.encode(b);
+ if(x.length!==y.length)return false;
+ let diff=0; for(let i=0;i<x.length;i++)diff|=x[i]^y[i];
+ return diff===0;
+}
 async function hmac(secret:string,data:string){const k=await crypto.subtle.importKey("raw",enc.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);return b64(new Uint8Array(await crypto.subtle.sign("HMAC",k,enc.encode(data))))}
 async function token(payload:Record<string,unknown>,secret:string){const head=b64(enc.encode(JSON.stringify({alg:"HS256",typ:"JWT"})));const body=b64(enc.encode(JSON.stringify(payload)));const input=head+"."+body;return input+"."+await hmac(secret,input)}
 async function verifyJwt(value:string,secret:string){const p=value.split(".");if(p.length!==3||await hmac(secret,p[0]+"."+p[1])!==p[2])return null;try{const x=JSON.parse(new TextDecoder().decode(unb64(p[1])));return x.exp>Date.now()/1000?x:null}catch{return null}}
@@ -58,9 +64,7 @@ export default {
   const url=new URL(request.url);
   if(url.pathname === "/internal/mtproto/session") {
    const supplied=request.headers.get("x-bridge-token")||"";
-   if(!env.MTPROTO_BRIDGE_TOKEN || supplied.length!==env.MTPROTO_BRIDGE_TOKEN.length || !crypto.subtle.timingSafeEqual) {
-    if(supplied!==env.MTPROTO_BRIDGE_TOKEN) return json({detail:"Unauthorized"},401);
-   } else if(supplied!==env.MTPROTO_BRIDGE_TOKEN) return json({detail:"Unauthorized"},401);
+   if(!env.MTPROTO_BRIDGE_TOKEN || !constantTimeEqual(supplied,env.MTPROTO_BRIDGE_TOKEN)) return json({detail:"Unauthorized"},401);
    return api(env,request);
   }
   if(url.pathname.startsWith("/v1/mtproto/"))return mtprotoBridge(request,env);
