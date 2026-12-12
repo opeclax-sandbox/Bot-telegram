@@ -201,7 +201,9 @@ def test_password_recovery_requires_verified_email_and_revokes_sessions(client, 
         "username": "admin", "password": "new-secure-password-456"
     }).status_code == 200
 
-def test_2fa_backup_code_is_single_use_and_regeneration_revokes_old_codes(client):
+def test_2fa_backup_code_is_single_use_and_regeneration_revokes_old_codes(client, monkeypatch):
+    monkeypatch.setattr(main.settings, "auth_login_username_limit", 100)
+    monkeypatch.setattr(main.settings, "auth_login_ip_limit", 100)
     headers = login(client)
     setup = client.post("/v1/auth/2fa/setup", headers=headers)
     secret = setup.json()["secret"]
