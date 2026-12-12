@@ -196,9 +196,9 @@ return <div className="app">
 {menuOpen&&<button className="menu-scrim" aria-label="Đóng menu" onClick={()=>setMenuOpen(false)}/>}
 <aside className={menuOpen?'navigation open':'navigation'} aria-label="Menu điều hướng">
 <div className="nav-brand"><span className="brand-mark">◈</span><div><b>Telegram Hub</b><small>CONTROL CENTER</small></div><button className="nav-close" onClick={()=>setMenuOpen(false)} aria-label="Đóng menu"><X size={18}/></button></div>
-<div className="nav-section"><small>WORKSPACE</small>{nav.slice(0,11).map(([id,n])=>
+<div className="nav-section"><small>WORKSPACE</small>{nav.slice(0,12).map(([id,n])=>
 <button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({dashboard:<LayoutDashboard/>,bots:<Bot/>,chats:<MessageSquare/>,users:<Users/>,campaigns:<Send/>,media:<Images/>,workflows:<Workflow/>,profile:<UserRound/>,videos:<Film/>, 'all-videos':<Film/>,player:<PlayCircle/>,archive:<Database/>,'api-docs':<Code2/>})[id]}</span><span className="nav-label">{n}</span></button>)}</div>
-<div className="nav-section"><small>SYSTEM</small>{nav.slice(11).map(([id,n])=>
+<div className="nav-section"><small>SYSTEM</small>{nav.slice(12).map(([id,n])=>
 <button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{id==='audit'?<ClipboardList/>:<Shield/>}</span><span className="nav-label">{n}</span></button>)}</div>
 <div className="nav-bottom"><span className={'status-dot '+(health==='online'?'is-online':health==='offline'?'is-offline':'is-checking')}/><span>Cloudflare Worker</span><small>{health==='online'?'API ĐANG HOẠT ĐỘNG':health==='offline'?'API KHÔNG KẾT NỐI':'ĐANG KIỂM TRA API'}</small><button onClick={()=>{localStorage.removeItem('hub_token');setToken('');setMenuOpen(false)}}><LogOut size={15}/> Đăng xuất</button></div>
 </aside>
