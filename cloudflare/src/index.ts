@@ -75,6 +75,21 @@ export class HubDatabase {
         return json({ ok: true, username: body.username, role: "admin" });
       }
 
+      if (path === "/setup/admin/password" && request.method === "POST") {
+        if (!this.env.BOOTSTRAP_KEY || request.headers.get("x-bootstrap-key") !== this.env.BOOTSTRAP_KEY) return json({ detail: "Invalid bootstrap key" }, 403);
+        const body = await request.json() as any;
+        const username = String(body.username || "");
+        const password = String(body.password || "");
+        if (!/^[a-zA-Z0-9_.-]{3,80}$/.test(username) || password.length < 8) return json({ detail: "Username invalid or password shorter than 8 characters" }, 400);
+        const user = this.rows("SELECT id FROM admins WHERE username=?", username)[0];
+        if (!user) return json({ detail: "Admin account not found" }, 404);
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const passwordHash = await derive(password, salt);
+        this.state.storage.sql.exec("UPDATE admins SET password_hash=?,salt=?,enabled=1 WHERE id=?", passwordHash, b64(salt), user.id);
+        this.rows("INSERT INTO audit(action,detail) VALUES('admin.password_reset',?)", username);
+        return json({ ok: true, username, message: "Admin password reset successfully" });
+      }
+
       if (path === "/v1/auth/login" && request.method === "POST") {
         const body = await request.json() as any;
         const user = this.rows("SELECT * FROM admins WHERE username=? AND enabled=1", body.username)[0];
