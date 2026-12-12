@@ -235,3 +235,5 @@ footer{color:#aeb9c9}
 .video-library-filters span{align-self:center;font-size:10px;color:var(--muted,#94a1b5);text-align:right}
 .video-favorite-button{padding:6px 9px;border:1px solid var(--line);border-radius:8px;background:transparent;font-size:10px}
 @media(max-width:520px){.video-library-filters{grid-template-columns:1fr}.video-library-filters span{text-align:left}}
+
+.video-source-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}.video-source-row>div:first-child{min-width:0;display:flex;flex-direction:column;gap:4px}.video-source-row small{overflow-wrap:anywhere}
