@@ -10,11 +10,25 @@ from sqlalchemy.pool import StaticPool
 
 from app.db import Base, get_db
 from app.models import AdminUser, Bot, BotUser, Campaign, Delivery
-from app import main, security, tasks
+from app import main, security, tasks, auth_hardening
 from app.security import encrypt_secret
+
+class FakeRedis:
+    def __init__(self):
+        self.values = {}
+        self.expiries = {}
+    def incr(self, key):
+        self.values[key] = self.values.get(key, 0) + 1
+        return self.values[key]
+    def expire(self, key, seconds):
+        self.expiries[key] = seconds
+        return True
+    def ttl(self, key):
+        return self.expiries.get(key, 900)
 
 @pytest.fixture
 def client(monkeypatch, tmp_path):
+    monkeypatch.setattr(auth_hardening, "redis_client", FakeRedis())
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     Base.metadata.create_all(engine)
