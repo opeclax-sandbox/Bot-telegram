@@ -8,7 +8,7 @@ import hmac
 from fastapi import APIRouter, Depends, HTTPException, Request
 from redis import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, update
 from sqlalchemy.orm import Session
 
 from .config import settings
@@ -148,10 +148,15 @@ def verify_recovery_email(data: TokenIn, admin=Depends(current_admin), db: Sessi
     user = db.get(AdminUser, admin["id"])
     if user.pending_recovery_email != verification.email:
         raise HTTPException(400, "Liên kết xác minh không hợp lệ hoặc đã hết hạn.")
+    claimed = db.execute(update(RecoveryEmailVerification).where(
+        RecoveryEmailVerification.id == verification.id,
+        RecoveryEmailVerification.used_at.is_(None)
+    ).values(used_at=now))
+    if claimed.rowcount != 1:
+        raise HTTPException(400, "Liên kết xác minh không hợp lệ hoặc đã hết hạn.")
     user.recovery_email = verification.email
     user.recovery_email_verified = True
     user.pending_recovery_email = None
-    verification.used_at = now
     db.execute(delete(RecoveryEmailVerification).where(
         RecoveryEmailVerification.admin_id == user.id,
         RecoveryEmailVerification.id != verification.id
