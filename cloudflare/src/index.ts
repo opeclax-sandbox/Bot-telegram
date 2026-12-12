@@ -46,6 +46,8 @@ async function mtprotoBridge(request:Request,env:Env):Promise<Response>{
  let target="",payload:any={};
  if(method!=="GET"){try{payload=await request.json()}catch{return json({detail:"JSON không hợp lệ"},400)}}
  if(path==="status"&&method==="GET")target="status";
+ else if(path==="auth/qr/start"&&method==="POST") {target="auth/qr/start";payload={}}
+ else if(path==="auth/qr/status"&&method==="GET")target="auth/qr/status";
  else if(path==="auth/start"&&method==="POST") {target="auth/start";payload={phone:payload.phone}}
  else if(path==="auth/verify"&&method==="POST") {target="auth/verify";payload={phone:payload.phone,code:payload.code}}
  else if(path==="auth/password"&&method==="POST") {target="auth/password";payload={password:payload.password}}
