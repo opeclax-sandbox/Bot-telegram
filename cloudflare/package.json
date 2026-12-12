@@ -10,5 +10,8 @@
     "wrangler": "^4.50.0",
     "typescript": "^5.8.3",
     "@cloudflare/workers-types": "latest"
+  },
+  "dependencies": {
+    "telegram": "^2.26.22"
   }
 }
