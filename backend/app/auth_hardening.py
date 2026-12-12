@@ -161,8 +161,8 @@ def verify_recovery_email(data: TokenIn, admin=Depends(current_admin), db: Sessi
     return {"verified": True, "recovery_email": user.recovery_email}
 
 def send_recovery_email(recipient: str, token: str) -> None:
-    if not all([settings.smtp_host, settings.smtp_from_email]):
-        raise RuntimeError("SMTP recovery email is not configured")
+    if not all([settings.smtp_host, settings.smtp_from_email, settings.smtp_starttls]):
+        raise RuntimeError("SMTP host, sender and STARTTLS are required for recovery email")
     url = f"{settings.public_base_url.rstrip('/')}/#reset_token={token}"
     message = EmailMessage()
     message["Subject"] = "Telegram Hub – Khôi phục mật khẩu"
@@ -174,8 +174,7 @@ def send_recovery_email(recipient: str, token: str) -> None:
         "Liên kết chỉ sử dụng được một lần. Nếu bạn không yêu cầu, hãy bỏ qua email này."
     )
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
-        if settings.smtp_starttls:
-            smtp.starttls()
+        smtp.starttls()
         if settings.smtp_username:
             smtp.login(settings.smtp_username, settings.smtp_password or "")
         smtp.send_message(message)
