@@ -188,14 +188,14 @@ export class HubDatabase {
           const rows = query
             ? this.rows("SELECT source_id,message_id,source_name,title,date,duration_seconds,size_bytes,playback_url FROM video_catalog_items WHERE rights_verified=1 AND playback_url IS NOT NULL AND (title LIKE ? OR source_name LIKE ?) ORDER BY date DESC LIMIT ? OFFSET ?", "%"+query+"%", "%"+query+"%", limit, offset)
             : this.rows("SELECT source_id,message_id,source_name,title,date,duration_seconds,size_bytes,playback_url FROM video_catalog_items WHERE rights_verified=1 AND playback_url IS NOT NULL ORDER BY date DESC LIMIT ? OFFSET ?", limit, offset);
-          return json({ data: rows.map((x:any)=>({ id:x.source_id+":"+x.message_id, title:x.title||"Untitled", source:x.source_name, published_at:x.date, duration_seconds:x.duration_seconds, size_bytes:x.size_bytes, playback_url:x.playback_url, playback_type:/\\.m3u8(?:$|\\?)/i.test(x.playback_url)?"hls":"file" })), pagination:{limit,offset,returned:rows.length,has_more:rows.length===limit} });
+          return json({ data: rows.map((x:any)=>({ id:x.source_id+":"+x.message_id, title:x.title||"Untitled", source:x.source_name, published_at:x.date, duration_seconds:x.duration_seconds, size_bytes:x.size_bytes, playback_url:x.playback_url, playback_type:/\.m3u8(?:$|\?)/i.test(x.playback_url)?"hls":"file" })), pagination:{limit,offset,returned:rows.length,has_more:rows.length===limit} });
         }
-        const detailMatch = externalPath.match(/^\\/videos\\/([^/]+)\\/(\\d+)$/);
+        const detailMatch = externalPath.match(/^\/videos\/([^/]+)\/(\d+)$/);
         if (detailMatch) {
           const sourceId = decodeURIComponent(detailMatch[1]), messageId = detailMatch[2];
           const item = this.rows("SELECT source_id,message_id,source_name,title,date,duration_seconds,size_bytes,playback_url FROM video_catalog_items WHERE source_id=? AND message_id=? AND rights_verified=1 AND playback_url IS NOT NULL", sourceId, messageId)[0];
           if (!item) return json({ detail: "Video not found or not cleared for playback" }, 404);
-          return json({ id:item.source_id+":"+item.message_id,title:item.title||"Untitled",source:item.source_name,published_at:item.date,duration_seconds:item.duration_seconds,size_bytes:item.size_bytes,playback_url:item.playback_url,playback_type:/\\.m3u8(?:$|\\?)/i.test(item.playback_url)?"hls":"file" });
+          return json({ id:item.source_id+":"+item.message_id,title:item.title||"Untitled",source:item.source_name,published_at:item.date,duration_seconds:item.duration_seconds,size_bytes:item.size_bytes,playback_url:item.playback_url,playback_type:/\.m3u8(?:$|\?)/i.test(item.playback_url)?"hls":"file" });
         }
         return json({ detail: "External API route not found" }, 404);
       }
@@ -461,7 +461,7 @@ export class HubDatabase {
         this.rows("INSERT INTO audit(action,detail) VALUES('developer_api_key.created',?)", JSON.stringify({id,name}));
         return json({ id,name,api_key:raw,warning:"Copy this key now. It is only shown once." },201);
       }
-      const apiKeyMatch = path.match(/^\\/v1\\/developer-keys\\/([^/]+)$/);
+      const apiKeyMatch = path.match(/^\/v1\/developer-keys\/([^/]+)$/);
       if (apiKeyMatch && request.method === "DELETE") {
         if (role !== "admin") return json({ detail: "Admin role required" }, 403);
         const id = decodeURIComponent(apiKeyMatch[1]);
@@ -469,7 +469,7 @@ export class HubDatabase {
         this.rows("INSERT INTO audit(action,detail) VALUES('developer_api_key.revoked',?)", id);
         return json({ ok:true });
       }
-      const playbackMatch = path.match(/^\\/v1\\/video-catalog\\/([^/]+)\\/(\\d+)\\/playback$/);
+      const playbackMatch = path.match(/^\/v1\/video-catalog\/([^/]+)\/(\d+)\/playback$/);
       if (playbackMatch && request.method === "PUT") {
         if (role !== "admin") return json({ detail: "Admin role required" }, 403);
         const sourceId = decodeURIComponent(playbackMatch[1]), messageId = playbackMatch[2];
