@@ -31,11 +31,21 @@ async def poll(bot_id,token):
  dp.include_router(r)
  try: await dp.start_polling(bot)
  finally: await bot.session.close()
+async def guarded_poll(bot_id,token):
+ try: await poll(bot_id,token)
+ except asyncio.CancelledError: raise
+ except Exception: logging.exception('Bot %s polling stopped; will retry',bot_id)
 async def main():
+ running={}
  while True:
   db=SessionLocal()
-  try: bots=db.scalars(select(BotRow).where(BotRow.enabled.is_(True))).all(); items=[(b.id,decrypt_secret(b.token_encrypted)) for b in bots]
+  try: rows=db.scalars(select(BotRow).where(BotRow.enabled.is_(True))).all(); desired={b.id:decrypt_secret(b.token_encrypted) for b in rows}
   finally: db.close()
-  if items: await asyncio.gather(*(poll(i,t) for i,t in items))
-  else: await asyncio.sleep(10)
+  for bot_id,task in list(running.items()):
+   if bot_id not in desired or task.done():
+    if not task.done(): task.cancel()
+    running.pop(bot_id,None)
+  for bot_id,token in desired.items():
+   if bot_id not in running: running[bot_id]=asyncio.create_task(guarded_poll(bot_id,token))
+  await asyncio.sleep(10)
 if __name__=='__main__': asyncio.run(main())
