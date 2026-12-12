@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: telegram-hub-mtproto
+    runtime: docker
+    plan: free
+    rootDir: mtproto-bridge
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "8788"
+      - key: SESSION_STORE_URL
+        value: https://hub.ocodejs.studio/internal/mtproto/session
+      - key: TELEGRAM_API_ID
+        sync: false
+      - key: TELEGRAM_API_HASH
+        sync: false
+      - key: TELEGRAM_BRIDGE_TOKEN
+        sync: false
+      - key: TELEGRAM_SESSION_KEY
+        generateValue: true
