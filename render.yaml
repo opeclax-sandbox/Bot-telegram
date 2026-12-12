@@ -11,7 +11,7 @@ services:
       - key: PORT
         value: "8788"
       - key: SESSION_STORE_URL
-        value: https://hub.ocodejs.studio/internal/mtproto/session
+        value: https://hub.ocodejs.studio/v1/mtproto/session-store
       - key: TELEGRAM_API_ID
         sync: false
       - key: TELEGRAM_API_HASH
