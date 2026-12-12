@@ -82,41 +82,102 @@ app.get("/v1/mtproto/status", async (_req, res) => {
   } catch (e) { res.status(502).json({ detail: e.message }); }
 });
 let qrExpiresAt = 0;
+let qrUrl = "";
+let qrAuthPromise = null;
+let qrPasswordRequired = false;
+let qrPasswordResolver = null;
+let qrAuthError = "";
+let qrFirstTokenResolve = null;
+
+function beginQrAuthorization() {
+  qrAuthError = "";
+  qrUrl = "";
+  qrPasswordRequired = false;
+  qrAuthPromise = client.signInUserWithQrCode(
+    { apiId, apiHash: TELEGRAM_API_HASH },
+    {
+      qrCode: async ({ token, expires }) => {
+        qrExpiresAt = Number(expires || 0) * 1000;
+        qrUrl = "tg://login?token=" + Buffer.from(token).toString("base64url");
+        if (qrFirstTokenResolve) {
+          qrFirstTokenResolve(true);
+          qrFirstTokenResolve = null;
+        }
+      },
+      password: async () => await new Promise((resolve, reject) => {
+        qrPasswordRequired = true;
+        const timer = setTimeout(() => {
+          qrPasswordResolver = null;
+          qrPasswordRequired = false;
+          reject(new Error("QR_LOGIN_PASSWORD_TIMEOUT"));
+        }, 180000);
+        qrPasswordResolver = (password) => {
+          clearTimeout(timer);
+          qrPasswordRequired = false;
+          resolve(password);
+        };
+      }),
+      onError: async (error) => {
+        qrAuthError = error?.message || "Telegram QR authorization failed.";
+        return false;
+      },
+    }
+  ).then(async (user) => {
+    authorized = true;
+    phone = user?.phone || phone;
+    qrAuthError = "";
+    qrUrl = "";
+    qrPasswordRequired = false;
+    await persist();
+  }).catch((error) => {
+    qrAuthError = error?.message || "Telegram QR authorization failed.";
+    authorized = false;
+  }).finally(() => {
+    qrAuthPromise = null;
+    qrFirstTokenResolve = null;
+    qrPasswordResolver = null;
+    qrPasswordRequired = false;
+  });
+}
+
 app.post("/v1/mtproto/auth/qr/start", async (_req, res) => {
   try {
     await ensureClient();
-    if (authorized) return res.json({ ok: true, authorized: true });
-    const result = await client.invoke(new Api.auth.ExportLoginToken({ apiId, apiHash: TELEGRAM_API_HASH, exceptIds: [] }));
-    if (!(result instanceof Api.auth.LoginToken)) return res.status(409).json({ detail: "Telegram yêu cầu chuyển DC trước khi tạo liên kết. Hãy dùng đăng nhập OTP dự phòng." });
-    qrExpiresAt = Number(result.expires || 0) * 1000;
-    const token = Buffer.from(result.token).toString("base64url");
-    res.json({ ok: true, authorized: false, url: "tg://login?token=" + token, expiresAt: qrExpiresAt });
+    if (authorized || await client.checkAuthorization()) {
+      authorized = true;
+      await persist();
+      return res.json({ ok: true, authorized: true });
+    }
+    if (!qrAuthPromise) {
+      const firstToken = new Promise((resolve) => { qrFirstTokenResolve = resolve; });
+      beginQrAuthorization();
+      const ready = await Promise.race([
+        firstToken,
+        new Promise((resolve) => setTimeout(() => resolve(false), 12000)),
+      ]);
+      if (!ready) return res.status(502).json({ detail: qrAuthError || "Không lấy được liên kết đăng nhập từ Telegram. Hãy thử lại hoặc dùng OTP." });
+    }
+    if (!qrUrl) return res.status(202).json({ ok: true, pending: true });
+    res.json({ ok: true, authorized: false, url: qrUrl, expiresAt: qrExpiresAt });
   } catch (e) { res.status(400).json({ detail: e.message }); }
 });
+
 app.get("/v1/mtproto/auth/qr/status", async (_req, res) => {
   try {
     await ensureClient();
     if (authorized || await client.checkAuthorization()) {
-      authorized = true; await persist();
-      return res.json({ ok: true, authorized: true });
-    }
-    if (!qrExpiresAt || Date.now() > qrExpiresAt) return res.json({ ok: true, authorized: false, expired: true });
-    const result = await client.invoke(new Api.auth.ExportLoginToken({ apiId, apiHash: TELEGRAM_API_HASH, exceptIds: [] }));
-    if (result instanceof Api.auth.LoginTokenSuccess) {
       authorized = true;
-      phone = result.authorization?.user?.phone || phone;
-      await persist();
+      if (!qrAuthPromise) await persist();
       return res.json({ ok: true, authorized: true });
     }
-    if (result instanceof Api.auth.LoginToken) {
-      qrExpiresAt = Number(result.expires || 0) * 1000;
-      const token = Buffer.from(result.token).toString("base64url");
-      return res.json({ ok: true, authorized: false, url: "tg://login?token=" + token, expiresAt: qrExpiresAt });
-    }
-    if (result instanceof Api.auth.LoginTokenMigrateTo) return res.status(409).json({ detail: "Telegram yêu cầu chuyển máy chủ đăng nhập. Hãy thử lại hoặc dùng OTP." });
-    return res.json({ ok: true, authorized: false });
+    if (qrPasswordRequired) return res.json({ ok: true, authorized: false, passwordRequired: true });
+    if (qrAuthError) return res.json({ ok: true, authorized: false, error: qrAuthError });
+    if (qrUrl) return res.json({ ok: true, authorized: false, url: qrUrl, expiresAt: qrExpiresAt });
+    if (qrAuthPromise) return res.json({ ok: true, authorized: false, pending: true });
+    return res.json({ ok: true, authorized: false, expired: true });
   } catch (e) { res.status(400).json({ detail: e.message }); }
 });
+
 app.post("/v1/mtproto/auth/start", async (req, res) => {
   try {
     phone = String(req.body.phone || "").trim();
@@ -146,8 +207,16 @@ app.post("/v1/mtproto/auth/verify", async (req, res) => {
 app.post("/v1/mtproto/auth/password", async (req, res) => {
   try {
     await ensureClient();
+    const password = String(req.body.password || "");
+    if (!password) return res.status(400).json({ detail: "Nhập mật khẩu xác minh 2 bước." });
+    if (qrPasswordResolver) {
+      const resolvePassword = qrPasswordResolver;
+      qrPasswordResolver = null;
+      resolvePassword(password);
+      return res.json({ ok: true, pending: true });
+    }
     if (!client) return res.status(409).json({ detail: "Phiên đăng nhập chưa được khởi tạo." });
-    await client.signInWithPassword({ apiId, apiHash: TELEGRAM_API_HASH }, { password: async () => String(req.body.password || ""), onError: () => true });
+    await client.signInWithPassword({ apiId, apiHash: TELEGRAM_API_HASH }, { password: async () => password, onError: () => true });
     authorized = true;
     await persist();
     res.json({ ok: true, authorized: true });
