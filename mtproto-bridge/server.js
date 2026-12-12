@@ -245,49 +245,34 @@ app.post("/v1/mtproto/chats", async (req, res) => {
     res.json({ ok: true, chat: { id: String(chat?.id || ""), title: chat?.title || title, type: kind } });
   } catch (e) { res.status(502).json({ detail: e.message }); }
 });
-app.get("/v1/mtproto/catalog", async (_req, res) => {
+app.get("/v1/mtproto/catalog", async (req, res) => {
   try {
     await ensureClient();
     if (!authorized) return res.status(401).json({ detail: "Telegram account is not authorized." });
-    const sources = [{"name":"HC.Clip Messages","id":"-1001075710773311"},{"name":"HC.Clip Chat","id":"-1006015662083"},{"name":"HC Clip","id":"-1005614146810"},{"name":"HC.Clip","id":"-1005710773311"},{"name":"Video","id":"-1006061968652"},{"name":"51吃瓜官方2群-51短剧交流群","id":"-1003355917427"},{"name":"51吃瓜官方活动群","id":"-1003299386824"},{"name":"51吃瓜每日大赛交流群","id":"-1002801360893"},{"name":"问题反馈群","id":"-1004484122760"},{"name":"51吃瓜官方频道","id":"-1003739145235"},{"name":"JAV Movie","id":"-1003194524250"}];
+    const defaults = [{"name":"HC.Clip Messages","id":"-1001075710773311"},{"name":"HC.Clip Chat","id":"-1006015662083"},{"name":"HC Clip","id":"-1005614146810"},{"name":"HC.Clip","id":"-1005710773311"},{"name":"Video","id":"-1006061968652"},{"name":"51吃瓜官方2群-51短剧交流群","id":"-1003355917427"},{"name":"51吃瓜官方活动群","id":"-1003299386824"},{"name":"51吃瓜每日大赛交流群","id":"-1002801360893"},{"name":"问题反馈群","id":"-1004484122760"},{"name":"51吃瓜官方频道","id":"-1003739145235"},{"name":"JAV Movie","id":"-1003194524250"}];
+    const selectedId = String(req.query.source_id || "");
+    const offsetId = Math.max(0, Number(req.query.offset_id || 0));
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit || 100)));
+    const selected = selectedId ? defaults.filter(x => x.id === selectedId) : defaults;
+    if (selectedId && !selected.length) return res.status(404).json({ detail: "Unknown video source." });
     const dialogs = await client.getDialogs({ limit: 500 });
     const results = [];
-    for (const source of sources) {
+    for (const source of selected) {
       const dialog = dialogs.find(d => String(d.id) === source.id);
-      if (!dialog) {
-        results.push({ source_id: source.id, source_name: source.name, accessible: false, items: [] });
-        continue;
-      }
+      if (!dialog) { results.push({ source_id: source.id, source_name: source.name, accessible: false, items: [], has_more: false, next_offset_id: null }); continue; }
       try {
-        const messages = await client.getMessages(dialog.entity, { limit: 40 });
-        const items = messages.filter(m => {
-          const doc = m.media?.document;
-          return !!doc && (doc.attributes || []).some(a => a.className === "DocumentAttributeVideo");
-        }).map(m => {
-          const doc = m.media.document;
-          const video = (doc.attributes || []).find(a => a.className === "DocumentAttributeVideo");
-          const internalId = source.id.replace("-100", "");
-          return {
-            id: source.id + ":" + m.id,
-            source_id: source.id,
-            source_name: source.name,
-            message_id: m.id,
-            title: String(m.message || "").trim().slice(0, 180) || "Video Telegram",
-            date: m.date ? new Date(m.date instanceof Date ? m.date.getTime() : Number(m.date) * 1000).toISOString() : null,
-            duration_seconds: video?.duration || null,
-            size_bytes: Number(doc.size || 0),
-            telegram_url: "https://t.me/c/" + internalId + "/" + m.id,
-            playback: "telegram"
-          };
+        const messages = await client.getMessages(dialog.entity, { limit, ...(offsetId ? { offsetId } : {}) });
+        const items = messages.filter(m => { const doc=m.media?.document; return !!doc && (doc.attributes||[]).some(a=>a.className==="DocumentAttributeVideo"); }).map(m => {
+          const doc=m.media.document, video=(doc.attributes||[]).find(a=>a.className==="DocumentAttributeVideo"), internalId=source.id.replace("-100","");
+          return { id:source.id+":"+m.id, source_id:source.id, source_name:source.name, message_id:m.id, title:String(m.message||"").trim().slice(0,180)||"Video Telegram", date:m.date?new Date(m.date instanceof Date?m.date.getTime():Number(m.date)*1000).toISOString():null, duration_seconds:video?.duration||null, size_bytes:Number(doc.size||0), telegram_url:"https://t.me/c/"+internalId+"/"+m.id, playback:"telegram" };
         });
-        results.push({ source_id: source.id, source_name: source.name, accessible: true, items });
-      } catch (error) {
-        results.push({ source_id: source.id, source_name: source.name, accessible: true, items: [], error: error.message });
-      }
+        const oldest=messages.length?messages[messages.length-1]:null;
+        results.push({source_id:source.id,source_name:source.name,accessible:true,items,has_more:messages.length===limit,next_offset_id:oldest?.id||null,scanned_messages:messages.length});
+      } catch(error) { results.push({source_id:source.id,source_name:source.name,accessible:true,items:[],has_more:false,next_offset_id:null,error:error.message}); }
     }
-    res.set("Cache-Control", "no-store");
-    res.json({ ok: true, sources: results, total: results.reduce((n, x) => n + x.items.length, 0) });
-  } catch (e) { res.status(502).json({ detail: e.message }); }
+    res.set("Cache-Control","no-store");
+    res.json({ok:true,sources:results,total:results.reduce((n,x)=>n+x.items.length,0),page_size:limit});
+  } catch(e) { res.status(502).json({detail:e.message}); }
 });
 
 app.post("/v1/mtproto/messages", async (req, res) => {
