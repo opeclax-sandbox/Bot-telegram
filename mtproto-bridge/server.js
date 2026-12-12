@@ -39,7 +39,7 @@ async function sessionStore(method, value) {
     signal: AbortSignal.timeout(15000),
     cache: "no-store"
   });
-  if (!response.ok) throw new Error("Persistent Telegram session store failed (" + response.status + ")");
+  if (!response.ok) { const detail = (await response.text()).slice(0, 240); console.error("Session store upstream rejected request", { status: response.status, host: new URL(sessionStoreUrl).host, detail }); throw new Error("Persistent Telegram session store failed (" + response.status + "): " + detail); }
   return method === "GET" ? response.json() : null;
 }
 async function persist() {
