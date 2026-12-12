@@ -216,7 +216,8 @@ await req('/v1/media',{method:'POST',body:d})})}}/>
 <>
 <b>{x.action}</b>
 <span>{x.detail}</span>
-</>}/>}\n{page==='admins'&&<>
+</>}/>}
+{page==='admins'&&<>
 <section className="panel">
 <h3>Tạo tài khoản quản trị</h3>
 <form onSubmit={e=>{e.preventDefault();
