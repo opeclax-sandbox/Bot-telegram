@@ -1,5 +1,5 @@
 import React,{useEffect,useState}from'react';
-import {LayoutDashboard, Bot, Users, Send, Images, ClipboardList, Shield, LogOut, X, RefreshCw, Menu, Activity, Plus, ArrowUpRight} from 'lucide-react';
+import {LayoutDashboard, Bot, Users, Send, Images, ClipboardList, Shield, LogOut, X, RefreshCw, Menu, Activity, Plus, ArrowUpRight, UserRound, KeyRound} from 'lucide-react';
 const API=import.meta.env.VITE_API_URL||'';
 export default function App(){const[token,setToken]=useState(localStorage.getItem('hub_token')||'');
 const[page,setPage]=useState('dashboard');
@@ -12,6 +12,9 @@ const[health,setHealth]=useState('checking');
 const[currentAdmin,setCurrentAdmin]=useState(null);
 const[lastUpdated,setLastUpdated]=useState(null);
 const[login,setLogin]=useState({username:'admin',password:''});
+const[passwordForm,setPasswordForm]=useState({current_password:'',new_password:'',confirm_password:''});
+const[passwordMessage,setPasswordMessage]=useState('');
+const[passwordBusy,setPasswordBusy]=useState(false);
 const[otp,setOtp]=useState('');
 const[recovery,setRecovery]=useState('');
 const[resetToken,setResetToken]=useState(new URLSearchParams(window.location.hash.slice(1)).get('reset_token')||'');
@@ -119,14 +122,14 @@ if(!token)return <main className="login">
 <small>Tài khoản quản trị được khởi tạo an toàn qua Cloudflare.</small>
 </section>}
 </main>;
-let nav=[['dashboard','Tổng quan'],['bots','Bots'],['users','Người dùng'],['campaigns','Chiến dịch'],['media','Media'],['audit','Nhật ký'],['admins','Quản trị']];
+let nav=[['dashboard','Tổng quan'],['bots','Bots'],['users','Người dùng'],['campaigns','Chiến dịch'],['media','Media'],['profile','Hồ sơ cá nhân'],['audit','Nhật ký'],['admins','Quản trị']];
 return <div className="app">
 {menuOpen&&<button className="menu-scrim" aria-label="Đóng menu" onClick={()=>setMenuOpen(false)}/>}
 <aside className={menuOpen?'navigation open':'navigation'} aria-label="Menu điều hướng">
 <div className="nav-brand"><span className="brand-mark">◈</span><div><b>Telegram Hub</b><small>CONTROL CENTER</small></div><button className="nav-close" onClick={()=>setMenuOpen(false)} aria-label="Đóng menu"><X size={18}/></button></div>
-<div className="nav-section"><small>WORKSPACE</small>{nav.slice(0,5).map(([id,n])=>
-<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({dashboard:<LayoutDashboard/>,bots:<Bot/>,users:<Users/>,campaigns:<Send/>,media:<Images/>})[id]}</span><span className="nav-label">{n}</span></button>)}</div>
-<div className="nav-section"><small>SYSTEM</small>{nav.slice(5).map(([id,n])=>
+<div className="nav-section"><small>WORKSPACE</small>{nav.slice(0,6).map(([id,n])=>
+<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({dashboard:<LayoutDashboard/>,bots:<Bot/>,users:<Users/>,campaigns:<Send/>,media:<Images/>,profile:<UserRound/>})[id]}</span><span className="nav-label">{n}</span></button>)}</div>
+<div className="nav-section"><small>SYSTEM</small>{nav.slice(6).map(([id,n])=>
 <button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{id==='audit'?<ClipboardList/>:<Shield/>}</span><span className="nav-label">{n}</span></button>)}</div>
 <div className="nav-bottom"><span className={'status-dot '+(health==='online'?'is-online':health==='offline'?'is-offline':'is-checking')}/><span>Cloudflare Worker</span><small>{health==='online'?'API ĐANG HOẠT ĐỘNG':health==='offline'?'API KHÔNG KẾT NỐI':'ĐANG KIỂM TRA API'}</small><button onClick={()=>{localStorage.removeItem('hub_token');setToken('');setMenuOpen(false)}}><LogOut size={15}/> Đăng xuất</button></div>
 </aside>
@@ -140,6 +143,19 @@ return <div className="app">
 <p>Liên kết xác minh đã được mở. Xác nhận để kích hoạt email khôi phục.</p>
 <button onClick={verifyRecoveryEmail}>Xác minh email</button>
 </section>}{verifyMessage&&<p>{verifyMessage}</p>}
+{page==='profile'&&<>
+<section className="panel profile-card">
+<div className="profile-heading"><span className="profile-avatar"><UserRound size={23}/></span><div><small>ACCOUNT PROFILE</small><h3>Hồ sơ cá nhân</h3><p>Thông tin tài khoản quản trị đang đăng nhập.</p></div></div>
+<div className="profile-fields"><div><span>Tên đăng nhập</span><b>{currentAdmin?.username||'—'}</b></div><div><span>Vai trò</span><b>{currentAdmin?.role||'—'}</b></div><div><span>Trạng thái</span><b className="profile-status">Đang đăng nhập</b></div></div>
+</section>
+<section className="panel"><h3><KeyRound size={17}/> Đổi mật khẩu</h3><p>Mật khẩu mới phải có ít nhất 8 ký tự. Thao tác yêu cầu xác nhận mật khẩu hiện tại.</p>
+<form onSubmit={async e=>{e.preventDefault();setPasswordMessage('');if(passwordForm.new_password!==passwordForm.confirm_password){setPasswordMessage('Mật khẩu xác nhận không khớp.');return;}setPasswordBusy(true);try{const result=await req('/v1/auth/password/change',{method:'POST',body:JSON.stringify({current_password:passwordForm.current_password,new_password:passwordForm.new_password})});setPasswordMessage(result.message||'Đổi mật khẩu thành công.');setPasswordForm({current_password:'',new_password:'',confirm_password:''});}catch(e){setPasswordMessage(e.message)}finally{setPasswordBusy(false)}}}>
+<label>Mật khẩu hiện tại</label><input type="password" autoComplete="current-password" value={passwordForm.current_password} onChange={e=>setPasswordForm({...passwordForm,current_password:e.target.value})} required/>
+<label>Mật khẩu mới</label><input type="password" minLength="8" autoComplete="new-password" value={passwordForm.new_password} onChange={e=>setPasswordForm({...passwordForm,new_password:e.target.value})} required/>
+<label>Xác nhận mật khẩu mới</label><input type="password" minLength="8" autoComplete="new-password" value={passwordForm.confirm_password} onChange={e=>setPasswordForm({...passwordForm,confirm_password:e.target.value})} required/>
+<button type="submit" disabled={passwordBusy}>{passwordBusy?'Đang cập nhật…':'Cập nhật mật khẩu'}</button></form>{passwordMessage&&<p className="profile-message" role="status">{passwordMessage}</p>}</section>
+<section className="panel"><h3>Phiên đăng nhập</h3><p>Phiên hiện tại được xác thực bằng access token. Đăng xuất sẽ xóa token khỏi thiết bị này.</p><button className="profile-logout" onClick={()=>{localStorage.removeItem('hub_token');setToken('');setCurrentAdmin(null)}}><LogOut size={16}/> Đăng xuất</button></section>
+</>}
 {page==='dashboard'&&<>
 <section className="hero">
 <small>TELEGRAM AUTOMATION PLATFORM</small>
