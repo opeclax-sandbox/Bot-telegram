@@ -11,7 +11,7 @@ aiogram==3.20.0
 celery[redis]==5.5.2
 
 alembic==1.15.2
-pytest==8.3.5
+pytest==9.0.3
 
 pyotp==2.9.0
 
