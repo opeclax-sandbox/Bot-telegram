@@ -27,9 +27,9 @@ Self-hosted control plane for multiple Telegram bots: admin dashboard, subscribe
 
 ## Backups and restore
 - Set a long `BACKUP_ENCRYPTION_PASSPHRASE` in `.env` and protect that secret separately.
-- Run `sh scripts/backup.sh` to create an encrypted PostgreSQL dump and a media archive in `./backups`.
+- Run `sh scripts/backup.sh` to create an encrypted PostgreSQL dump and an encrypted media archive in `./backups`.
 - Restore the database with `sh scripts/restore-db.sh backups/postgres-TIMESTAMP.dump.enc`.
-- Restore matching media with `sh scripts/restore-media.sh backups/media-TIMESTAMP.tar.gz`.
+- Restore matching media with `sh scripts/restore-media.sh backups/media-TIMESTAMP.tar.gz.enc`.
 - Backups are not a substitute for off-host replication. Copy backup artifacts to encrypted off-site storage and periodically test restores.
 
 ## Bot onboarding
