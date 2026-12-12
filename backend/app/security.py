@@ -9,7 +9,7 @@ from .config import settings
 from .db import SessionLocal
 from .models import AdminUser
 
-pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
+pwd = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
 oauth2 = OAuth2PasswordBearer(tokenUrl="/v1/auth/login")
 
 def hash_password(raw: str) -> str:
