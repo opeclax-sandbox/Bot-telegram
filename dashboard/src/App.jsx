@@ -209,7 +209,13 @@ return created;})}}>
 </form>
 </section>
 <Rows rows={data.chats} render={x=><>
-<b>{x.title}</b><span>{x.chat_type} · {x.bot_name||('Bot #'+x.bot_id)}</span><em>{x.username?'@'+x.username:x.chat_id}</em>{x.invite_link&&<a href={x.invite_link} target="_blank" rel="noreferrer">Liên kết mời ↗</a>}<button onClick={()=>act(()=>req('/v1/chats/'+x.id,{method:'DELETE'}))}>Ngắt kết nối</button>
+<b>{x.title}</b><span>{x.chat_type} · {x.bot_name||('Bot #'+x.bot_id)}</span><em>{x.username?'@'+x.username:x.chat_id}</em>{x.invite_link&&<a href={x.invite_link} target="_blank" rel="noreferrer">Liên kết mời ↗</a>}
+<form className="chat-publish-form" onSubmit={e=>{e.preventDefault();const form=e.currentTarget;const message=form.elements.message.value;const selectedMedia=form.elements.media_id.value;act(async()=>{await req('/v1/chats/'+x.id+'/send',{method:'POST',body:JSON.stringify({message,media_id:selectedMedia||null})});form.reset()})}}>
+<input name="message" maxLength="4096" placeholder="Nội dung gửi vào chat…"/>
+<select name="media_id" defaultValue=""><option value="">Không đính kèm media</option>{(data.media||[]).map(m=><option key={m.id} value={m.id}>{m.filename}</option>)}</select>
+<button type="submit">Gửi vào chat</button>
+</form>
+<button onClick={()=>act(()=>req('/v1/chats/'+x.id,{method:'DELETE'}))}>Ngắt kết nối</button>
 </>}/>
 </>}
 {page==='workflows'&&<>
@@ -236,7 +242,7 @@ return created;})}}>
 <section className="panel">
 <h3>Tạo chiến dịch</h3>
 <form onSubmit={e=>{e.preventDefault();
-act(()=>req('/v1/campaigns',{method:'POST',body:JSON.stringify({...c,bot_id:Number(c.bot_id),media_id:mediaId?Number(mediaId):null,scheduled_at:schedule?new Date(schedule).toISOString():null})}))}}>
+act(()=>req('/v1/campaigns',{method:'POST',body:JSON.stringify({...c,bot_id:Number(c.bot_id),media_id:mediaId||null,scheduled_at:schedule?new Date(schedule).toISOString():null})}))}}>
 <select value={c.bot_id} onChange={e=>setC({...c,bot_id:e.target.value})} required>
 <option value="">Chọn bot</option>{(data.bots||[]).map(b=>
 <option value={b.id}>{b.name}</option>)}</select>
