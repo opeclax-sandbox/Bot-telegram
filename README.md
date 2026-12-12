@@ -15,7 +15,7 @@ Self-hosted control plane for multiple Telegram bots: admin dashboard, subscribe
 3. Configure: cp .env.example .env
 4. Generate SECRET_KEY: openssl rand -hex 32
 5. Generate Fernet key: docker run --rm python:3.12-slim sh -c "pip install cryptography -q && python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'"
-6. Edit `.env`: set unique `SECRET_KEY`, strong `ADMIN_PASSWORD`, `POSTGRES_PASSWORD`, and `BOT_TOKEN_ENCRYPTION_KEY`. Keep the database credentials in `.env`; Compose constructs the internal `DATABASE_URL` from these values.
+6. Edit `.env`: set unique `SECRET_KEY`, strong `ADMIN_PASSWORD`, `ADMIN_RECOVERY_EMAIL`, `POSTGRES_PASSWORD`, and `BOT_TOKEN_ENCRYPTION_KEY`. Configure `SMTP_*` and `PUBLIC_BASE_URL` for password recovery before public exposure. Keep the database credentials in `.env`; Compose constructs the internal `DATABASE_URL` from these values.
 7. Start: docker compose up -d --build
 8. Dashboard: `http://SERVER_IP:8080`. API is private to the Docker network; use the dashboard's `/health` route for a basic health check.
 
@@ -38,6 +38,8 @@ Create a bot with @BotFather and add its token in Dashboard → Bots. Enabled bo
 ## Features in this initial implementation
 - Database-backed admin accounts with admin/operator/viewer roles, bcrypt password hashes and revocable bearer JWT sessions.
 - TOTP two-factor enrollment and login enforcement for accounts with 2FA enabled.
+- Redis-backed login/recovery rate limits, progressive account lockout after repeated failed password/2FA attempts, and single-use password-reset links with hashed tokens and session revocation.
+- Password recovery email is sent only to a pre-verified recovery address configured for the admin account; SMTP must be configured before public release.
 - Add, enable/disable and delete bots; bot tokens are encrypted at rest with Fernet.
 - Subscriber collection on /start and opt-out on /stop.
 - Immediate or scheduled campaigns through Celery/Redis, with media attachments, per-recipient delivery records, bounded retries, Telegram 429 backoff and blocked-user handling.
@@ -49,6 +51,8 @@ Create a bot with @BotFather and add its token in Dashboard → Bots. Enabled bo
 
 ## API
 - POST /v1/auth/login
+- POST /v1/auth/password-reset/request (generic response to prevent account enumeration)
+- POST /v1/auth/password-reset/confirm
 - GET /v1/dashboard
 - GET/POST /v1/bots; PATCH/DELETE /v1/bots/{id}
 - GET /v1/users
@@ -62,4 +66,4 @@ Create a bot with @BotFather and add its token in Dashboard → Bots. Enabled bo
 ## Deployment and security notes
 This is a functional MVP foundation, not a production-audited release. Do not expose it directly to the public internet until a TLS reverse proxy, firewall rules, secure database credentials, encrypted backups and monitoring are configured. The dashboard is served by Nginx and proxies API requests internally; add HTTPS termination in front of it.
 
-Remaining production work includes external partner API keys, signed download URLs, malware scanning, object storage/MinIO, campaign pause/resume and live progress, rate limiting, backup monitoring/off-site replication, restore drills, and live tests against a dedicated Telegram test bot. HTTPS is provided by the optional Caddy profile; production DNS and firewall configuration are still operator responsibilities. Campaigns must only target people who opted in by pressing /start; never use the system for unsolicited spam.
+Remaining production work includes external partner API keys, signed download URLs, malware scanning, object storage/MinIO, campaign pause/resume and live progress, backup monitoring/off-site replication, restore drills, SMTP delivery verification, and live tests against a dedicated Telegram test bot. HTTPS is provided by the optional Caddy profile; production DNS and firewall configuration are still operator responsibilities. Campaigns must only target people who opted in by pressing /start; never use the system for unsolicited spam.
