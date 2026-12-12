@@ -2,6 +2,7 @@ import React,{useEffect,useState}from'react';
 const API=import.meta.env.VITE_API_URL||'';
 export default function App(){const[token,setToken]=useState(localStorage.getItem('hub_token')||'');
 const[page,setPage]=useState('dashboard');
+const[menuOpen,setMenuOpen]=useState(false);
 const[authTabRecover,setAuthTabRecover]=useState(!!new URLSearchParams(window.location.hash.slice(1)).get('reset_token'));
 const[data,setData]=useState({});
 const[err,setErr]=useState('');
@@ -107,18 +108,20 @@ if(!token)return <main className="login">
 </main>;
 let nav=[['dashboard','Tổng quan'],['bots','Bots'],['users','Người dùng'],['campaigns','Chiến dịch'],['media','Media'],['audit','Nhật ký'],['admins','Quản trị']];
 return <div className="app">
-<aside>
-<h2>◈ Telegram Hub</h2>{nav.map(([id,n])=>
-<button className={page===id?'active':''} onClick={()=>setPage(id)}>{n}</button>)}<button onClick={()=>{localStorage.removeItem('hub_token');
-setToken('')}}>Đăng xuất</button>
+{menuOpen&&<button className="menu-scrim" aria-label="Đóng menu" onClick={()=>setMenuOpen(false)}/>}
+<aside className={menuOpen?'navigation open':'navigation'} aria-label="Menu điều hướng">
+<div className="nav-brand"><span className="brand-mark">◈</span><div><b>Telegram Hub</b><small>CONTROL CENTER</small></div><button className="nav-close" onClick={()=>setMenuOpen(false)} aria-label="Đóng menu">×</button></div>
+<div className="nav-section"><small>WORKSPACE</small>{nav.slice(0,5).map(([id,n])=>
+<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{({'dashboard':'⌂','bots':'⌘','users':'◎','campaigns':'↗','media':'▧'})[id]}</span>{n}{page===id&&<i/>}</button>)}</div>
+<div className="nav-section"><small>SYSTEM</small>{nav.slice(5).map(([id,n])=>
+<button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMenuOpen(false)}}><span className="nav-symbol">{id==='audit'?'≋':'⚙'}</span>{n}{page===id&&<i/>}</button>)}</div>
+<div className="nav-bottom"><span className="status-dot"/> Cloudflare Worker <small>ONLINE API</small><button onClick={()=>{localStorage.removeItem('hub_token');setToken('');setMenuOpen(false)}}>↪ Đăng xuất</button></div>
 </aside>
 <main>
-<header>
-<div>
-<small>CONTROL CENTER</small>
-<h1>{nav.find(x=>x[0]===page)?.[1]}</h1>
-</div>
-<button onClick={load}>↻</button>
+<header className="topbar">
+<button className="menu-toggle" onClick={()=>setMenuOpen(true)} aria-label="Mở menu"><span/><span/><span/></button>
+<div className="topbar-title"><small>TELEGRAM HUB / WORKSPACE</small><h1>{nav.find(x=>x[0]===page)?.[1]}</h1></div>
+<button className="refresh-button" onClick={load} aria-label="Làm mới">↻</button>
 </header>{err&&<p className="error">{err}</p>}{verifyToken&&<section className="panel">
 <h3>Xác minh email khôi phục</h3>
 <p>Liên kết xác minh đã được mở. Xác nhận để kích hoạt email khôi phục.</p>
