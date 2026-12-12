@@ -137,3 +137,18 @@ footer{color:#aeb9c9}
 .recent-row{display:grid;gap:4px;padding:12px 0;border-top:1px solid var(--line)}
 .recent-row b{font-size:12px}
 .recent-row span{font-size:10px;color:#c0cad8}
+
+/* Personal profile */
+.profile-heading{display:flex;align-items:center;gap:13px;margin-bottom:18px}
+.profile-avatar{width:48px;height:48px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.42);background:rgba(110,140,220,.15);color:#fff}
+.profile-heading small{font-size:9px;letter-spacing:.15em;color:#aebbd0}
+.profile-heading h3{margin:5px 0!important;font-size:17px!important}
+.profile-heading p{margin:0}
+.profile-fields{display:grid;gap:0;border-top:1px solid var(--line)}
+.profile-fields>div{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid var(--line);font-size:12px}
+.profile-fields span{color:#aeb9c9}
+.profile-fields b{color:#f8fafc;text-align:right;overflow-wrap:anywhere}
+.profile-fields .profile-status{color:#8ee0b0}
+.profile-message{padding:10px 12px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.045);color:#e8edf5!important}
+.profile-logout{width:100%;justify-content:flex-start;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.3);color:#fff}
+.panel h3 svg{vertical-align:-3px;margin-right:6px}
