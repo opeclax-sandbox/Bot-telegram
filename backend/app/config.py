@@ -4,6 +4,7 @@ class Settings(BaseSettings):
  secret_key:str
  admin_username:str='admin'
  admin_password:str
+ admin_totp_issuer:str='Telegram Hub'
  database_url:str
  redis_url:str='redis://localhost:6379/0'
  bot_token_encryption_key:str
