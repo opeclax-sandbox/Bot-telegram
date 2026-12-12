@@ -1,5 +1,5 @@
 export interface Env {
-  HUB_DB: DurableObjectNamespace<HubDatabase>;
+  HUB_DB: DurableObjectNamespace;
   MEDIA: R2Bucket;
   HUB_QUEUE: Queue<CampaignJob>;
   ASSETS: Fetcher;
