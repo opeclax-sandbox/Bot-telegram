@@ -2,7 +2,7 @@
 
 ## Deploy the MTProto Bridge (free test instance)
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/websitexcode/Bot-telegram/tree/feature/cloudflare-workers-hub)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/opeclax-sandbox/Bot-telegram/tree/feature/cloudflare-workers-hub)
 
 The Blueprint creates only the Node.js MTProto Bridge as a Render **Free** web service. Free instances can sleep after 15 minutes without inbound traffic and may restart; they are suitable for testing, not guaranteed 24/7 production. Do not upgrade to a paid plan.
 
