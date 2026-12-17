@@ -25,7 +25,7 @@ Self-hosted control plane for multiple Telegram bots: admin dashboard, subscribe
 
 ## Run locally or on a Linux server
 1. Install Docker Engine and the Docker Compose plugin.
-2. Clone: git clone https://github.com/websitexcode/Bot-telegram.git && cd Bot-telegram
+2. Clone: git clone https://github.com/opeclax-sandbox/Bot-telegram.git && cd Bot-telegram
 3. Configure: cp .env.example .env
 4. Generate SECRET_KEY: openssl rand -hex 32
 5. Generate Fernet key: docker run --rm python:3.12-slim sh -c "pip install cryptography -q && python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'"
