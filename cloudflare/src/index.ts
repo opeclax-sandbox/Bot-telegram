@@ -21,6 +21,12 @@ const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,
 const b64=(bytes:Uint8Array)=>btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 const unb64=(s:string)=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
 const enc=new TextEncoder();
+function constantTimeEqual(a:string,b:string){
+ const x=enc.encode(a), y=enc.encode(b);
+ if(x.length!==y.length)return false;
+ let diff=0; for(let i=0;i<x.length;i++)diff|=x[i]^y[i];
+ return diff===0;
+}
 async function hmac(secret:string,data:string){const k=await crypto.subtle.importKey("raw",enc.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);return b64(new Uint8Array(await crypto.subtle.sign("HMAC",k,enc.encode(data))))}
 async function token(payload:Record<string,unknown>,secret:string){const head=b64(enc.encode(JSON.stringify({alg:"HS256",typ:"JWT"})));const body=b64(enc.encode(JSON.stringify(payload)));const input=head+"."+body;return input+"."+await hmac(secret,input)}
 async function verifyJwt(value:string,secret:string){const p=value.split(".");if(p.length!==3||await hmac(secret,p[0]+"."+p[1])!==p[2])return null;try{const x=JSON.parse(new TextDecoder().decode(unb64(p[1])));return x.exp>Date.now()/1000?x:null}catch{return null}}
@@ -40,11 +46,14 @@ async function mtprotoBridge(request:Request,env:Env):Promise<Response>{
  let target="",payload:any={};
  if(method!=="GET"){try{payload=await request.json()}catch{return json({detail:"JSON không hợp lệ"},400)}}
  if(path==="status"&&method==="GET")target="status";
+ else if(path==="auth/qr/start"&&method==="POST") {target="auth/qr/start";payload={}}
+ else if(path==="auth/qr/status"&&method==="GET")target="auth/qr/status";
  else if(path==="auth/start"&&method==="POST") {target="auth/start";payload={phone:payload.phone}}
  else if(path==="auth/verify"&&method==="POST") {target="auth/verify";payload={phone:payload.phone,code:payload.code}}
  else if(path==="auth/password"&&method==="POST") {target="auth/password";payload={password:payload.password}}
  else if(path==="auth/logout"&&method==="POST") {target="auth/logout";payload={}}
  else if(path==="chats"&&method==="POST") {target="chats";payload={title:payload.title,about:payload.about,kind:payload.type==="channel"?"channel":"group"}}
+ else if(path==="catalog"&&method==="GET")target="catalog";
  else if(path==="messages"&&method==="POST") {target="messages";payload}
  else return json({detail:"MTProto route not found"},404);
  try{
@@ -56,9 +65,14 @@ async function mtprotoBridge(request:Request,env:Env):Promise<Response>{
 export default {
  async fetch(request:Request,env:Env,ctx:ExecutionContext):Promise<Response>{
   const url=new URL(request.url);
+  if(url.pathname === "/v1/mtproto/session-store") {
+   const supplied=request.headers.get("x-bridge-token")||"";
+   if(!env.MTPROTO_BRIDGE_TOKEN || !constantTimeEqual(supplied,env.MTPROTO_BRIDGE_TOKEN)) return json({detail:"Unauthorized"},401);
+   return api(env,request);
+  }
   if(url.pathname.startsWith("/v1/mtproto/"))return mtprotoBridge(request,env);
   if(url.pathname.startsWith("/telegram/")){const secret=request.headers.get("X-Telegram-Bot-Api-Secret-Token");if(secret!==env.TELEGRAM_WEBHOOK_SECRET)return json({error:"forbidden"},403);return api(env,request)}
-  if(url.pathname.startsWith("/v1/")||url.pathname==="/health"||url.pathname==="/setup/admin"||url.pathname==="/setup/admin/password")return api(env,request);
+  if(url.pathname.startsWith("/v1/")||url.pathname.startsWith("/external/v1/")||url.pathname.startsWith("/public/video/")||url.pathname==="/health"||url.pathname==="/setup/admin"||url.pathname==="/setup/admin/password")return api(env,request);
   if(env.APP_ORIGIN&&url.origin!==env.APP_ORIGIN&&url.pathname.startsWith("/"))return json({error:"origin_not_allowed"},403);
   return env.ASSETS?env.ASSETS.fetch(request):json({service:"Telegram Hub",status:"ok",domain:"hub.ocodejs.studio"});
  },
@@ -85,10 +99,24 @@ export class HubDatabase {
         "CREATE TABLE IF NOT EXISTS ai_workflows(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, trigger_type TEXT NOT NULL, instruction TEXT NOT NULL, status TEXT DEFAULT 'draft', created_by TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS ai_workflow_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, workflow_id INTEGER NOT NULL, input_json TEXT, output_text TEXT, status TEXT NOT NULL, error TEXT, created_by TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS mtproto_account(id INTEGER PRIMARY KEY CHECK(id=1), phone TEXT, session_enc TEXT, pending_phone TEXT, pending_hash_enc TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS video_sources(source_id TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP, rights_verified INTEGER DEFAULT 0, rights_note TEXT, rights_updated_at TEXT, rights_updated_by TEXT)",
+        "CREATE TABLE IF NOT EXISTS video_catalog_items(source_id TEXT NOT NULL,message_id TEXT NOT NULL,source_name TEXT,title TEXT,date TEXT,duration_seconds INTEGER,size_bytes INTEGER,telegram_url TEXT,playback_url TEXT,rights_verified INTEGER DEFAULT 0,PRIMARY KEY(source_id,message_id))",
+        "CREATE TABLE IF NOT EXISTS developer_api_keys(id TEXT PRIMARY KEY,name TEXT NOT NULL,key_hash TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP,last_used_at TEXT,revoked INTEGER DEFAULT 0)",
+        "CREATE TABLE IF NOT EXISTS video_source_cursors(source_id TEXT PRIMARY KEY,next_offset_id INTEGER,has_more INTEGER DEFAULT 0,scanned_messages INTEGER DEFAULT 0,accessible INTEGER DEFAULT 1,error TEXT,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS video_archive_jobs(id TEXT PRIMARY KEY,source_id TEXT NOT NULL,message_id TEXT NOT NULL,filename TEXT NOT NULL,object_key TEXT NOT NULL,content_type TEXT NOT NULL,size_bytes INTEGER NOT NULL,status TEXT NOT NULL,progress INTEGER DEFAULT 0,error TEXT,created_by TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, detail TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
       ];
       for (const statement of statements) sql.exec(statement);
       try { sql.exec("ALTER TABLE campaigns ADD COLUMN media_id TEXT"); } catch {}
+      try { sql.exec("ALTER TABLE video_catalog_items ADD COLUMN playback_url TEXT"); } catch {}
+      try { sql.exec("ALTER TABLE video_catalog_items ADD COLUMN rights_verified INTEGER DEFAULT 0"); } catch {}
+      try { sql.exec("ALTER TABLE video_sources ADD COLUMN rights_verified INTEGER DEFAULT 0"); } catch {}
+      try { sql.exec("ALTER TABLE video_sources ADD COLUMN rights_note TEXT"); } catch {}
+      try { sql.exec("ALTER TABLE video_sources ADD COLUMN rights_updated_at TEXT"); } catch {}
+      try { sql.exec("ALTER TABLE video_sources ADD COLUMN rights_updated_by TEXT"); } catch {}
+      try { sql.exec("ALTER TABLE video_archive_jobs ADD COLUMN multipart_upload_id TEXT"); } catch {}
+      try { sql.exec("ALTER TABLE video_archive_jobs ADD COLUMN parts_json TEXT DEFAULT '[]'"); } catch {}
+      try { sql.exec("ALTER TABLE video_archive_jobs ADD COLUMN part_size INTEGER DEFAULT 10485760"); } catch {}
     });
   }
   rows(sql: string, ...args: any[]) {
@@ -99,6 +127,23 @@ export class HubDatabase {
     const path = url.pathname;
     try {
       if (path === "/health") return json({ status: "ok", storage: "durable-object-sqlite" });
+      if (path === "/v1/mtproto/session-store") {
+        if (request.method === "GET") {
+          const row = this.rows("SELECT session_enc FROM mtproto_account WHERE id=1")[0];
+          return row?.session_enc ? json({ value: row.session_enc }) : json({ value: null });
+        }
+        if (request.method === "PUT") {
+          const body = await request.json() as any;
+          if (typeof body.value !== "string" || body.value.length > 20000) return json({ detail: "Invalid session payload" }, 400);
+          this.state.storage.sql.exec("INSERT INTO mtproto_account(id,session_enc,updated_at) VALUES(1,?,CURRENT_TIMESTAMP) ON CONFLICT(id) DO UPDATE SET session_enc=excluded.session_enc,updated_at=CURRENT_TIMESTAMP", body.value);
+          return json({ ok: true });
+        }
+        if (request.method === "DELETE") {
+          this.state.storage.sql.exec("DELETE FROM mtproto_account WHERE id=1");
+          return json({ ok: true });
+        }
+        return json({ detail: "Method not allowed" }, 405);
+      }
 
       if (path === "/setup/admin" && request.method === "POST") {
         if (!this.env.BOOTSTRAP_KEY || request.headers.get("x-bootstrap-key") !== this.env.BOOTSTRAP_KEY) return json({ detail: "Invalid bootstrap key" }, 403);
@@ -133,6 +178,67 @@ export class HubDatabase {
         if (!user || await derive(body.password || "", unb64(user.salt)) !== user.password_hash) return json({ detail: "Sai tài khoản hoặc mật khẩu" }, 401);
         const accessToken = await token({ sub: user.username, role: user.role, exp: Math.floor(Date.now() / 1000) + 86400 }, this.env.JWT_SECRET);
         return json({ access_token: accessToken, token_type: "bearer", role: user.role });
+      }
+
+      const publicVideoMatch = path.match(/^\/public\/video\/([0-9a-f-]{36})$/i);
+      if (publicVideoMatch && (request.method === "GET" || request.method === "HEAD")) {
+        const job = this.rows("SELECT j.object_key,j.content_type,j.filename,j.size_bytes,j.source_id,j.message_id FROM video_archive_jobs j JOIN video_sources s ON s.source_id=j.source_id JOIN video_catalog_items v ON v.source_id=j.source_id AND v.message_id=j.message_id WHERE j.id=? AND j.status='completed' AND s.enabled=1 AND s.rights_verified=1 AND v.rights_verified=1 AND v.playback_url IS NOT NULL", publicVideoMatch[1])[0];
+        if (!job) return json({ detail: "Video không tồn tại hoặc quyền phát đã bị thu hồi." }, 404);
+        const rangeHeader = request.headers.get("range");
+        let object:any;
+        let status = 200;
+        const headers = new Headers({
+          "content-type": job.content_type || "application/octet-stream",
+          "content-disposition": 'inline; filename="' + String(job.filename).replace(/["\\\\\r\n]/g, "_") + '"',
+          "accept-ranges": "bytes",
+          "cache-control": "private, max-age=300",
+          "x-content-type-options": "nosniff"
+        });
+        if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
+          const [startText,endText] = rangeHeader.slice(6).split("-");
+          const start = startText ? Number(startText) : Math.max(0, job.size_bytes - Number(endText));
+          const end = startText ? Math.min(job.size_bytes - 1, endText ? Number(endText) : job.size_bytes - 1) : job.size_bytes - 1;
+          if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || start >= job.size_bytes) return new Response(null,{status:416,headers:{"content-range":"bytes */"+job.size_bytes}});
+          const length = end - start + 1;
+          object = await this.env.MEDIA.get(job.object_key,{range:{offset:start,length}});
+          if (!object) return json({detail:"Archived object not found"},404);
+          headers.set("content-range","bytes "+start+"-"+end+"/"+job.size_bytes);
+          headers.set("content-length",String(length));
+          status = 206;
+        } else {
+          object = await this.env.MEDIA.get(job.object_key);
+          if (!object) return json({detail:"Archived object not found"},404);
+          headers.set("content-length",String(job.size_bytes));
+        }
+        return new Response(request.method === "HEAD" ? null : object.body,{status,headers});
+      }
+
+      if (path.startsWith("/external/v1/")) {
+        if (request.method !== "GET") return json({ detail: "Read-only external API" }, 405);
+        const supplied = request.headers.get("x-api-key") || "";
+        if (!supplied.startsWith("th_live_")) return json({ detail: "API key required" }, 401);
+        const keyHash = b64(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(supplied))));
+        const keyRow = this.rows("SELECT id FROM developer_api_keys WHERE key_hash=? AND revoked=0", keyHash)[0];
+        if (!keyRow) return json({ detail: "Invalid or revoked API key" }, 401);
+        this.state.storage.sql.exec("UPDATE developer_api_keys SET last_used_at=CURRENT_TIMESTAMP WHERE id=?", keyRow.id);
+        const externalPath = path.slice("/external/v1".length);
+        if (externalPath === "/videos") {
+          const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 30) || 30));
+          const offset = Math.max(0, Number(url.searchParams.get("offset") || 0) || 0);
+          const query = String(url.searchParams.get("q") || "").slice(0, 120);
+          const rows = query
+            ? this.rows("SELECT v.source_id,v.message_id,v.source_name,v.title,v.date,v.duration_seconds,v.size_bytes,v.playback_url FROM video_catalog_items v JOIN video_sources s ON s.source_id=v.source_id WHERE v.rights_verified=1 AND v.playback_url IS NOT NULL AND s.enabled=1 AND s.rights_verified=1 AND (v.title LIKE ? OR v.source_name LIKE ?) ORDER BY v.date DESC LIMIT ? OFFSET ?", "%"+query+"%", "%"+query+"%", limit, offset)
+            : this.rows("SELECT v.source_id,v.message_id,v.source_name,v.title,v.date,v.duration_seconds,v.size_bytes,v.playback_url FROM video_catalog_items v JOIN video_sources s ON s.source_id=v.source_id WHERE v.rights_verified=1 AND v.playback_url IS NOT NULL AND s.enabled=1 AND s.rights_verified=1 ORDER BY v.date DESC LIMIT ? OFFSET ?", limit, offset);
+          return json({ data: rows.map((x:any)=>({ id:x.source_id+":"+x.message_id, title:x.title||"Untitled", source:x.source_name, published_at:x.date, duration_seconds:x.duration_seconds, size_bytes:x.size_bytes, playback_url:x.playback_url, playback_type:/\.m3u8(?:$|\?)/i.test(x.playback_url)?"hls":"file" })), pagination:{limit,offset,returned:rows.length,has_more:rows.length===limit} });
+        }
+        const detailMatch = externalPath.match(/^\/videos\/([^/]+)\/(\d+)$/);
+        if (detailMatch) {
+          const sourceId = decodeURIComponent(detailMatch[1]), messageId = detailMatch[2];
+          const item = this.rows("SELECT v.source_id,v.message_id,v.source_name,v.title,v.date,v.duration_seconds,v.size_bytes,v.playback_url FROM video_catalog_items v JOIN video_sources s ON s.source_id=v.source_id WHERE v.source_id=? AND v.message_id=? AND v.rights_verified=1 AND v.playback_url IS NOT NULL AND s.enabled=1 AND s.rights_verified=1", sourceId, messageId)[0];
+          if (!item) return json({ detail: "Video not found or not cleared for playback" }, 404);
+          return json({ id:item.source_id+":"+item.message_id,title:item.title||"Untitled",source:item.source_name,published_at:item.date,duration_seconds:item.duration_seconds,size_bytes:item.size_bytes,playback_url:item.playback_url,playback_type:/\.m3u8(?:$|\?)/i.test(item.playback_url)?"hls":"file" });
+        }
+        return json({ detail: "External API route not found" }, 404);
       }
 
       const authorization = request.headers.get("authorization") || "";
@@ -366,6 +472,225 @@ export class HubDatabase {
         this.state.storage.sql.exec("UPDATE campaigns SET status='cancelled' WHERE id=?", Number(cancel[1]));
         return json({ ok: true });
       }
+      if (path === "/v1/video-sources" && request.method === "GET") {
+        const defaults = [{"name":"HC.Clip Messages","id":"-1001075710773311"},{"name":"HC.Clip Chat","id":"-1006015662083"},{"name":"HC Clip","id":"-1005614146810"},{"name":"HC.Clip","id":"-1005710773311"},{"name":"Video","id":"-1006061968652"},{"name":"51吃瓜官方2群-51短剧交流群","id":"-1003355917427"},{"name":"51吃瓜官方活动群","id":"-1003299386824"},{"name":"51吃瓜每日大赛交流群","id":"-1002801360893"},{"name":"问题反馈群","id":"-1004484122760"},{"name":"51吃瓜官方频道","id":"-1003739145235"},{"name":"JAV Movie","id":"-1003194524250"},{"name":"@tanhuasex811l","id":"-1004369429990"}];
+        for (const source of defaults) this.state.storage.sql.exec("INSERT OR IGNORE INTO video_sources(source_id,name,enabled) VALUES(?,?,1)", source.id, source.name);
+        return json(this.rows("SELECT source_id AS id,name,enabled,rights_verified,rights_note,rights_updated_at,rights_updated_by FROM video_sources ORDER BY name"));
+      }
+      const sourceRightsMatch = path.match(/^\/v1\/video-sources\/([^/]+)\/rights$/);
+      if (sourceRightsMatch && request.method === "PATCH") {
+        if (role !== "admin") return json({ detail: "Chỉ admin mới được xác nhận quyền lưu trữ video." }, 403);
+        const sourceId = decodeURIComponent(sourceRightsMatch[1]);
+        const body = await request.json() as any;
+        if (typeof body.rights_confirmed !== "boolean") return json({ detail: "rights_confirmed phải là boolean." }, 400);
+        const source = this.rows("SELECT source_id FROM video_sources WHERE source_id=?", sourceId)[0];
+        if (!source) return json({ detail: "Không tìm thấy nguồn video." }, 404);
+        const note = String(body.rights_note || "").trim().slice(0, 500);
+        this.state.storage.sql.exec("UPDATE video_sources SET rights_verified=?,rights_note=?,rights_updated_at=CURRENT_TIMESTAMP,rights_updated_by=? WHERE source_id=?", body.rights_confirmed ? 1 : 0, body.rights_confirmed ? (note || "Admin xác nhận quyền lưu trữ; cần lưu hồ sơ cấp phép bên ngoài.") : null, body.rights_confirmed ? String(claims.sub || "admin") : null, sourceId);
+        if (!body.rights_confirmed) this.state.storage.sql.exec("UPDATE video_catalog_items SET rights_verified=0 WHERE source_id=?", sourceId);
+        this.rows("INSERT INTO audit(action,detail) VALUES(?,?)", body.rights_confirmed ? "video.source_rights_approved" : "video.source_rights_revoked", JSON.stringify({ source_id: sourceId, admin: claims.sub, note: note || null }));
+        return json(this.rows("SELECT source_id AS id,name,enabled,rights_verified,rights_note,rights_updated_at,rights_updated_by FROM video_sources WHERE source_id=?", sourceId)[0]);
+      }
+      if (path.startsWith("/v1/video-sources/") && request.method === "PATCH") {
+        if (![ "admin", "operator" ].includes(role)) return json({ detail: "Forbidden" }, 403);
+        const sourceId = decodeURIComponent(path.slice("/v1/video-sources/".length));
+        const body = await request.json() as any;
+        if (typeof body.enabled !== "boolean") return json({ detail: "enabled must be boolean" }, 400);
+        this.state.storage.sql.exec("UPDATE video_sources SET enabled=? WHERE source_id=?", body.enabled ? 1 : 0, sourceId);
+        this.rows("INSERT INTO audit(action,detail) VALUES('video.source_toggled',?)", JSON.stringify({ source_id: sourceId, enabled: body.enabled }));
+        return json({ ok: true });
+      }
+      if (path === "/v1/developer-keys" && request.method === "GET") {
+        if (role !== "admin") return json({ detail: "Admin role required" }, 403);
+        return json(this.rows("SELECT id,name,created_at,last_used_at,revoked FROM developer_api_keys ORDER BY created_at DESC"));
+      }
+      if (path === "/v1/developer-keys" && request.method === "POST") {
+        if (role !== "admin") return json({ detail: "Admin role required" }, 403);
+        const body = await request.json() as any;
+        const name = String(body.name || "").trim().slice(0,80);
+        if (!name) return json({ detail: "Key name is required" }, 400);
+        const raw = "th_live_" + b64(crypto.getRandomValues(new Uint8Array(32)));
+        const keyHash = b64(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(raw))));
+        const id = crypto.randomUUID();
+        this.state.storage.sql.exec("INSERT INTO developer_api_keys(id,name,key_hash) VALUES(?,?,?)", id, name, keyHash);
+        this.rows("INSERT INTO audit(action,detail) VALUES('developer_api_key.created',?)", JSON.stringify({id,name}));
+        return json({ id,name,api_key:raw,warning:"Copy this key now. It is only shown once." },201);
+      }
+      const apiKeyMatch = path.match(/^\/v1\/developer-keys\/([^/]+)$/);
+      if (apiKeyMatch && request.method === "DELETE") {
+        if (role !== "admin") return json({ detail: "Admin role required" }, 403);
+        const id = decodeURIComponent(apiKeyMatch[1]);
+        this.state.storage.sql.exec("UPDATE developer_api_keys SET revoked=1 WHERE id=?", id);
+        this.rows("INSERT INTO audit(action,detail) VALUES('developer_api_key.revoked',?)", id);
+        return json({ ok:true });
+      }
+      const playbackMatch = path.match(/^\/v1\/video-catalog\/([^/]+)\/(\d+)\/playback$/);
+      if (playbackMatch && request.method === "PUT") {
+        if (role !== "admin") return json({ detail: "Admin role required" }, 403);
+        const sourceId = decodeURIComponent(playbackMatch[1]), messageId = playbackMatch[2];
+        const body = await request.json() as any;
+        const playbackUrl = String(body.playback_url || "").trim();
+        let parsed:URL;
+        try { parsed = new URL(playbackUrl); } catch { return json({ detail:"playback_url must be an absolute HTTPS URL" },400); }
+        if (parsed.protocol !== "https:" || parsed.username || parsed.password || playbackUrl.length > 2048 || !/\.(mp4|m4v|mov|webm|ogv|m3u8)$/i.test(parsed.pathname)) return json({ detail:"Use a direct HTTPS media URL ending in .mp4, .m4v, .mov, .webm, .ogv or .m3u8; credentials are not allowed." },400);
+        if (body.rights_confirmed !== true) return json({ detail:"Explicit rights_confirmed=true is required" },400);
+        const source = this.rows("SELECT source_id FROM video_sources WHERE source_id=? AND enabled=1 AND rights_verified=1",sourceId)[0];
+        if (!source) return json({ detail:"Nguồn phải đang bật và được admin xác nhận quyền trước khi đăng ký phát video." },403);
+        const changed = this.rows("SELECT source_id FROM video_catalog_items WHERE source_id=? AND message_id=?",sourceId,messageId)[0];
+        if (!changed) return json({ detail:"Catalog item not found. Sync the Telegram catalog first." },404);
+        this.state.storage.sql.exec("UPDATE video_catalog_items SET playback_url=?,rights_verified=1 WHERE source_id=? AND message_id=?",playbackUrl,sourceId,messageId);
+        this.rows("INSERT INTO audit(action,detail) VALUES('video.playback_cleared',?)",JSON.stringify({source_id:sourceId,message_id:messageId,host:parsed.hostname}));
+        return json({ok:true,rights_verified:true,playback_url:playbackUrl});
+      }
+      if (path === "/v1/video-catalog" && request.method === "GET") {
+        const sources = this.rows("SELECT source_id AS id,name,enabled FROM video_sources WHERE enabled=1 ORDER BY name");
+        if (!sources.length) return json({ ok: true, sources: [], total: 0 });
+        const base = this.env.MTPROTO_BRIDGE_URL;
+        if (!base || !this.env.MTPROTO_BRIDGE_TOKEN) return json({ detail: "MTProto Bridge chưa cấu hình." }, 503);
+        const requestUrl = new URL(request.url);
+        const sourceId = requestUrl.searchParams.get("source_id");
+        const catalogUrl = new URL("/v1/mtproto/catalog", base);
+        for (const key of ["source_id","offset_id","limit"]) { const value = requestUrl.searchParams.get(key); if (value) catalogUrl.searchParams.set(key, value); }
+        const upstream = await fetch(catalogUrl, { headers: { "x-bridge-token": this.env.MTPROTO_BRIDGE_TOKEN }, cache: "no-store", signal: AbortSignal.timeout(60000) });
+        const result = await upstream.json() as any;
+        if (!upstream.ok) return json({ detail: result.detail || "Không lấy được danh mục Telegram." }, upstream.status);
+        const active = new Set(sources.map((x:any) => x.id));
+        const fetched = (result.sources || []).filter((x:any) => active.has(x.source_id));
+        for (const source of fetched) {
+          for (const item of (source.items || [])) {
+            this.state.storage.sql.exec(
+              "INSERT INTO video_catalog_items(source_id,message_id,source_name,title,date,duration_seconds,size_bytes,telegram_url) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_id,message_id) DO UPDATE SET source_name=excluded.source_name,title=excluded.title,date=excluded.date,duration_seconds=excluded.duration_seconds,size_bytes=excluded.size_bytes,telegram_url=excluded.telegram_url",
+              item.source_id, String(item.message_id), item.source_name, item.title, item.date, item.duration_seconds, item.size_bytes, item.telegram_url
+            );
+          }
+          if (sourceId) {
+            this.state.storage.sql.exec(
+              "INSERT INTO video_source_cursors(source_id,next_offset_id,has_more,scanned_messages,accessible,error,updated_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(source_id) DO UPDATE SET next_offset_id=excluded.next_offset_id,has_more=excluded.has_more,scanned_messages=video_source_cursors.scanned_messages+excluded.scanned_messages,accessible=excluded.accessible,error=excluded.error,updated_at=CURRENT_TIMESTAMP",
+              source.source_id, source.next_offset_id, source.has_more ? 1 : 0, source.scanned_messages || 0, source.accessible === false ? 0 : 1, source.error || null
+            );
+          } else {
+            const prior = this.rows("SELECT source_id FROM video_source_cursors WHERE source_id=?", source.source_id)[0];
+            if (prior) {
+              this.state.storage.sql.exec("UPDATE video_source_cursors SET accessible=?,error=?,updated_at=CURRENT_TIMESTAMP WHERE source_id=?", source.accessible === false ? 0 : 1, source.error || null, source.source_id);
+            } else {
+              this.state.storage.sql.exec(
+                "INSERT INTO video_source_cursors(source_id,next_offset_id,has_more,scanned_messages,accessible,error,updated_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+                source.source_id, source.next_offset_id, source.has_more ? 1 : 0, source.scanned_messages || 0, source.accessible === false ? 0 : 1, source.error || null
+              );
+            }
+          }
+        }
+        if (sourceId) {
+          result.sources = fetched;
+          result.total = fetched.reduce((n:number,x:any) => n + (x.items || []).length, 0);
+          return json(result);
+        }
+        const catalog = sources.map((source:any) => {
+          const cursor = this.rows("SELECT next_offset_id,has_more,scanned_messages,accessible,error FROM video_source_cursors WHERE source_id=?", source.id)[0];
+          const items = this.rows("SELECT source_id,source_name,message_id,title,date,duration_seconds,size_bytes,telegram_url,playback_url,rights_verified FROM video_catalog_items WHERE source_id=? ORDER BY date DESC,message_id DESC", source.id);
+          return { source_id: source.id, source_name: source.name, accessible: cursor ? !!cursor.accessible : true, items: items.map((item:any) => ({ ...item, id: item.source_id + ":" + item.message_id, playback: "telegram" })), has_more: cursor ? !!cursor.has_more : false, next_offset_id: cursor?.next_offset_id || null, scanned_messages: cursor?.scanned_messages || 0, error: cursor?.error || null };
+        });
+        return json({ ok: true, sources: catalog, total: catalog.reduce((n:number,x:any) => n + x.items.length, 0), page_size: result.page_size || 100 });
+      }
+
+      if (path === "/v1/video-archive/jobs" && request.method === "GET") {
+        if (role !== "admin") return json({detail:"Admin role required"},403);
+        return json(this.rows("SELECT id,source_id,message_id,filename,content_type,size_bytes,status,progress,error,created_by,created_at,updated_at FROM video_archive_jobs ORDER BY created_at DESC LIMIT 100"));
+      }
+      const archiveInitPath = path === "/v1/video-archive/init";
+      const archiveIdMatch = path.match(/^\/v1\/video-archive\/([0-9a-f-]{36})(?:\/(part|complete|abort))?$/i);
+      if ((archiveInitPath || archiveIdMatch) && request.method !== "GET" && request.method !== "POST" && request.method !== "PUT" && request.method !== "DELETE") return json({detail:"Method not allowed"},405);
+      if (archiveInitPath && request.method === "POST") {
+        if (role !== "admin") return json({detail:"Chỉ admin mới được tải video lên kho lưu trữ."},403);
+        const body = await request.json() as any;
+        const sourceId = String(body.source_id || "");
+        const messageId = String(body.message_id || "");
+        const filename = String(body.filename || "");
+        const contentType = String(body.content_type || "");
+        const sizeBytes = Number(body.size_bytes);
+        const rightsConfirmed = body.rights_confirmed === true;
+        const allowedTypes = new Set(["video/mp4","video/webm","video/quicktime","video/ogg"]);
+        const ext = filename.toLowerCase().split(".").pop() || "";
+        const allowedExt = new Set(["mp4","m4v","mov","webm","ogv"]);
+        const partSize = 10 * 1024 * 1024;
+        if (!rightsConfirmed) return json({detail:"Cần xác nhận có quyền lưu trữ video."},400);
+        if (!sourceId || !/^\d+$/.test(messageId) || !filename || filename.length>240 || !Number.isSafeInteger(sizeBytes) || sizeBytes<=0 || sizeBytes>10000*10*1024*1024) return json({detail:"Thông tin video không hợp lệ. Giới hạn tối đa hiện tại là 100 GB."},400);
+        if (!allowedTypes.has(contentType) || !allowedExt.has(ext)) return json({detail:"Chỉ nhận video MP4, M4V, MOV, WebM hoặc OGV."},400);
+        const source = this.rows("SELECT source_id FROM video_sources WHERE source_id=? AND enabled=1 AND rights_verified=1",sourceId)[0];
+        if (!source) return json({detail:"Nguồn đang tắt hoặc chưa được admin xác nhận quyền lưu trữ."},403);
+        const video = this.rows("SELECT source_id,message_id FROM video_catalog_items WHERE source_id=? AND message_id=?",sourceId,messageId)[0];
+        if (!video) return json({detail:"Không tìm thấy video trong danh mục. Hãy đồng bộ danh mục trước."},404);
+        const id = crypto.randomUUID();
+        const objectKey = "licensed-videos/"+sourceId.replace(/[^0-9-]/g,"")+"/"+id+"."+ext;
+        try {
+          const upload = await this.env.MEDIA.createMultipartUpload(objectKey,{httpMetadata:{contentType,contentDisposition:'inline; filename="'+filename.replace(/["\\\r\n]/g,"_")+'"'},customMetadata:{archiveJobId:id,sourceId,messageId,rightsConfirmed:"true"}});
+          this.state.storage.sql.exec("INSERT INTO video_archive_jobs(id,source_id,message_id,filename,object_key,content_type,size_bytes,status,progress,created_by,multipart_upload_id,parts_json,part_size) VALUES(?,?,?,?,?, ?,?,'uploading',0,?,?,?,?)",id,sourceId,messageId,filename,objectKey,contentType,sizeBytes,String(claims.sub||"admin"),upload.uploadId,"[]",partSize);
+          this.rows("INSERT INTO audit(action,detail) VALUES('video.archive_multipart_started',?)",JSON.stringify({job_id:id,source_id:sourceId,message_id:messageId,size_bytes:sizeBytes,admin:claims.sub}));
+          return json({id,filename,size_bytes:sizeBytes,part_size:partSize,part_count:Math.ceil(sizeBytes/partSize),status:"uploading",parts:[]},201);
+        } catch(error:any) { return json({detail:"Không thể khởi tạo multipart upload: "+String(error?.message||"R2 error")},502); }
+      }
+      if (archiveIdMatch) {
+        if (role !== "admin") return json({detail:"Admin role required"},403);
+        const id = archiveIdMatch[1];
+        const action = archiveIdMatch[2] || "";
+        const job = this.rows("SELECT * FROM video_archive_jobs WHERE id=?",id)[0];
+        if (!job) return json({detail:"Không tìm thấy phiên tải lên."},404);
+        const source = this.rows("SELECT source_id FROM video_sources WHERE source_id=? AND enabled=1 AND rights_verified=1",job.source_id)[0];
+        if (!source && !(request.method === "DELETE" && action === "abort")) return json({detail:"Nguồn đã tắt hoặc quyền lưu trữ đã bị thu hồi. Phiên tải lên bị khóa."},403);
+        const video = this.rows("SELECT source_id,message_id FROM video_catalog_items WHERE source_id=? AND message_id=?",job.source_id,job.message_id)[0];
+        if (!video && !(request.method === "DELETE" && action === "abort")) return json({detail:"Video không còn trong danh mục."},404);
+        if (request.method === "GET" && !action) {
+          let parts:any[]=[];try{parts=JSON.parse(job.parts_json||"[]")}catch{}
+          return json({id:job.id,source_id:job.source_id,message_id:job.message_id,filename:job.filename,content_type:job.content_type,size_bytes:job.size_bytes,part_size:job.part_size||10485760,part_count:Math.ceil(job.size_bytes/(job.part_size||10485760)),status:job.status,progress:job.progress,parts});
+        }
+        if (job.status === "completed") return json({detail:"Phiên tải lên đã hoàn tất."},409);
+        if (!job.multipart_upload_id) return json({detail:"Phiên multipart không còn khả dụng."},409);
+        const multipart = this.env.MEDIA.resumeMultipartUpload(job.object_key,job.multipart_upload_id);
+        if (request.method === "PUT" && action === "part") {
+          const partNumber = Number(url.searchParams.get("part_number"));
+          const partSize = Number(job.part_size||10485760);
+          const partCount = Math.ceil(job.size_bytes/partSize);
+          const expectedSize = partNumber===partCount ? job.size_bytes-(partCount-1)*partSize : partSize;
+          if (!Number.isInteger(partNumber)||partNumber<1||partNumber>partCount||!request.body) return json({detail:"Part number hoặc nội dung không hợp lệ."},400);
+          const declaredLength = Number(request.headers.get("content-length")||0);
+          if (declaredLength && declaredLength!==expectedSize) return json({detail:"Kích thước part không đúng."},400);
+          try {
+            const uploaded = await multipart.uploadPart(partNumber,request.body);
+            let parts:any[]=[];try{parts=JSON.parse(job.parts_json||"[]")}catch{}
+            parts=parts.filter((p:any)=>p.partNumber!==partNumber);
+            parts.push(uploaded);
+            parts.sort((a:any,b:any)=>a.partNumber-b.partNumber);
+            const progress=Math.min(99,Math.floor(parts.reduce((n:number,p:any)=>n+(p.partNumber===partCount?job.size_bytes-(partCount-1)*partSize:partSize),0)/job.size_bytes*100));
+            this.state.storage.sql.exec("UPDATE video_archive_jobs SET parts_json=?,progress=?,status='uploading',error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",JSON.stringify(parts),progress,id);
+            return json({part:uploaded,progress,uploaded_parts:parts.length,part_count:partCount});
+          } catch(error:any) { return json({detail:"Part tải lên thất bại: "+String(error?.message||"R2 error")},502); }
+        }
+        if (request.method === "POST" && action === "complete") {
+          let body:any={};try{body=await request.json()}catch{return json({detail:"Danh sách part không hợp lệ."},400)}
+          let stored:any[]=[];try{stored=JSON.parse(job.parts_json||"[]")}catch{}
+          const partSize=Number(job.part_size||10485760), partCount=Math.ceil(job.size_bytes/partSize);
+          if(stored.length!==partCount || stored.some((p:any,i:number)=>p.partNumber!==i+1)) return json({detail:"Chưa tải đủ các phần. Hãy tiếp tục tải trước khi hoàn tất.",uploaded_parts:stored.length,part_count:partCount},409);
+          try {
+            const completed=await multipart.complete(stored);
+            const playbackUrl=new URL("/public/video/"+id,request.url).toString();
+            this.state.storage.sql.exec("UPDATE video_archive_jobs SET status='completed',progress=100,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",id);
+            this.state.storage.sql.exec("UPDATE video_catalog_items SET playback_url=?,rights_verified=1 WHERE source_id=? AND message_id=?",playbackUrl,job.source_id,job.message_id);
+            this.rows("INSERT INTO audit(action,detail) VALUES('video.archive_uploaded',?)",JSON.stringify({job_id:id,source_id:job.source_id,message_id:job.message_id,size_bytes:job.size_bytes,admin:claims.sub,etag:completed.httpEtag}));
+            return json({id,status:"completed",progress:100,playback_url:playbackUrl},201);
+          } catch(error:any) { return json({detail:"Không thể hoàn tất multipart upload: "+String(error?.message||"R2 error")},502); }
+        }
+        if (request.method === "DELETE" && action === "abort") {
+          try { await multipart.abort(); } catch(error:any) { return json({detail:"Không thể hủy phiên R2: "+String(error?.message||"R2 error")},502); }
+          this.state.storage.sql.exec("UPDATE video_archive_jobs SET status='failed',error='Upload cancelled by admin',updated_at=CURRENT_TIMESTAMP WHERE id=?",id);
+          this.rows("INSERT INTO audit(action,detail) VALUES('video.archive_upload_aborted',?)",JSON.stringify({job_id:id,admin:claims.sub}));
+          return json({ok:true,status:"aborted"});
+        }
+        return json({detail:"Archive upload route not found"},404);
+      }
+      if (path === "/v1/video-archive/upload" && request.method === "POST") {
+        return json({detail:"Direct upload is deprecated. Use the resumable multipart endpoints."},410);
+      }
+
       if (path === "/v1/audit") return json(this.rows("SELECT * FROM audit ORDER BY id DESC LIMIT 200"));
 
       if (path === "/v1/media" && request.method === "POST") {

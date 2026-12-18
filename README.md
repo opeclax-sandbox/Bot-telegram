@@ -1,5 +1,19 @@
 # Telegram Hub
 
+## Deploy the MTProto Bridge (free test instance)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/opeclax-sandbox/Bot-telegram/tree/feature/cloudflare-workers-hub)
+
+The Blueprint creates only the Node.js MTProto Bridge as a Render **Free** web service. Free instances can sleep after 15 minutes without inbound traffic and may restart; they are suitable for testing, not guaranteed 24/7 production. Do not upgrade to a paid plan.
+
+During setup, provide these secrets in Render:
+- `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`: credentials from Telegram's developer portal.
+- `TELEGRAM_BRIDGE_TOKEN`: a strong random secret shared with the Cloudflare Worker and Zite app as `MTPROTO_BRIDGE_TOKEN`.
+- `TELEGRAM_SESSION_KEY`: generated automatically by the Blueprint.
+
+The Blueprint sets the encrypted session store URL to the existing Cloudflare Worker. Do not publish any of these secrets in GitHub or chat.
+
+
 Self-hosted control plane for multiple Telegram bots: admin dashboard, subscriber management, opt-in campaigns, media library, audit log and REST API.
 
 ## Stack
@@ -11,7 +25,7 @@ Self-hosted control plane for multiple Telegram bots: admin dashboard, subscribe
 
 ## Run locally or on a Linux server
 1. Install Docker Engine and the Docker Compose plugin.
-2. Clone: git clone https://github.com/websitexcode/Bot-telegram.git && cd Bot-telegram
+2. Clone: git clone https://github.com/opeclax-sandbox/Bot-telegram.git && cd Bot-telegram
 3. Configure: cp .env.example .env
 4. Generate SECRET_KEY: openssl rand -hex 32
 5. Generate Fernet key: docker run --rm python:3.12-slim sh -c "pip install cryptography -q && python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'"
